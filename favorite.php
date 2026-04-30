@@ -6,9 +6,14 @@ $email = $_SESSION['email'] ?? null;
 $car_id = isset($_GET['car_id']) ? (int)$_GET['car_id'] : 0;
 $return = isset($_GET['return']) ? $_GET['return'] : 'user_page.php';
 
-if (!$email || !$car_id) {
-	header('Location: ' . $return);
+if (!$email) {
+	header('Location: index.php');
 	exit();
+}
+
+if (!$car_id) {
+    header('Location: ' . $return);
+    exit();
 }
 
 $email_esc = $conn->real_escape_string($email);

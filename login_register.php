@@ -55,7 +55,7 @@ if(isset($_POST['login'])) {
             if ($user['role'] === 'admin') {
                 header("Location: admin_page.php");
             } else {
-                header("Location: index.php");
+                header("Location: user_page.php");
             }
             exit();
         }

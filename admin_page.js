@@ -504,6 +504,9 @@ function openEditModalWithImages(car, images) {
     document.getElementById('carYear').value = car.year;
     document.getElementById('carDescription').value = car.description;
     document.getElementById('carFuelType').value = car.fuel_type || 'Gasoline';
+    if (document.getElementById('carMileage'))    document.getElementById('carMileage').value    = car.mileage      || '';
+    if (document.getElementById('carTransmission')) document.getElementById('carTransmission').value = car.transmission || 'Manual';
+    if (document.getElementById('carColor'))      document.getElementById('carColor').value      = car.color        || '';
     
     // Display current images
     const currentImagesContainer = document.getElementById('currentImagesContainer');
@@ -562,6 +565,9 @@ function openEditModal(carId, name, model, price, year, description, fuelType) {
                 document.getElementById('carYear').value = year;
                 document.getElementById('carDescription').value = description;
                 document.getElementById('carFuelType').value = fuelType || 'Gasoline';
+                if (document.getElementById('carMileage'))      document.getElementById('carMileage').value      = '';
+                if (document.getElementById('carTransmission')) document.getElementById('carTransmission').value = 'Manual';
+                if (document.getElementById('carColor'))        document.getElementById('carColor').value        = '';
                 
                 modal.classList.add('active');
             }

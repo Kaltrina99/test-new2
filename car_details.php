@@ -137,9 +137,8 @@ if (!in_array($id, $_SESSION['viewed_cars'])) {
     $conn->query("UPDATE cars SET view_count = view_count + 1 WHERE id=$id");
     
     // Optional: Log individual views for detailed analytics
-    $user_email_session = $_SESSION['email'] ?? 'guest';
     $user_ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    $conn->query("INSERT INTO car_views (car_id, user_email, user_ip) VALUES ($id, '$user_email_session', '$user_ip')");
+    $conn->query("INSERT INTO car_views (car_id, user_ip) VALUES ($id, '$user_ip')");
 }
 
 // Check if current user has favorited this car (user-specific)
@@ -215,7 +214,7 @@ $wa_message = rawurlencode("Hello, I'm interested in " . ($car['name'] ?? '') . 
             <span style="color: white; font-weight: 600;">Welcome, <?= htmlspecialchars($user_email); ?>!</span>
             <a href="logout.php" style="text-decoration: none; font-weight: 600; color:white">🚪 Logout</a>
         <?php else: ?>
-            <a href="login.php" style="text-decoration: none; font-weight: 600; color:white">🔐 Login</a>
+            <a href="index.php" style="text-decoration: none; font-weight: 600; color:white">🔐 Login</a>
         <?php endif; ?>
     </div>
 </div>
@@ -288,7 +287,7 @@ $wa_message = rawurlencode("Hello, I'm interested in " . ($car['name'] ?? '') . 
                                 <?= $favorite_button_text; ?>
                             </button>
                         <?php else: ?>
-                            <a href="login_register.php" class="btn outline">Login to Add Favorites</a>
+                            <a href="index.php" class="btn outline">Login to Add Favorites</a>
                         <?php endif; ?>
                     </div>
                 </aside>

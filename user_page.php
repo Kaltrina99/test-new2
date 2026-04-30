@@ -3,11 +3,7 @@ require_once 'config.php';
 session_start();
 
 $user_email = $_SESSION['email'] ?? null;
-
-if (!$user_email) {
-    header("Location: index.php");
-    exit();
-}
+$is_logged_in = !empty($user_email);
 
 $fav_ids = [];
 if ($user_email) {
@@ -227,8 +223,10 @@ if ($discount_cars_count > 0) {
 
 <div class="navbar">
     <div class="nav-left">
-        <img src="assets/logo.jpeg" alt="BML">
-        <b>BML Cars</b>
+        <div class="nav-logo-wrap">
+            <img src="assets/logo.jpeg" alt="BML">
+        </div>
+        <span class="nav-brand">BML Cars</span>
     </div>
 
     <form method="GET" class="nav-filters" id="mainFilterForm" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
@@ -250,39 +248,43 @@ if ($discount_cars_count > 0) {
     </form>
 
     <div class="nav-right" style="display: flex; gap: 18px; align-items: center;">
-        <!-- Notification Bell -->
-        <div class="notification-container">
-            <button class="notification-bell" id="notificationBell">
-                🔔
-                <?php if($unread_count > 0): ?>
-                    <span class="notification-badge"><?= $unread_count; ?></span>
-                <?php endif; ?>
-            </button>
-            <div class="notification-dropdown" id="notificationDropdown">
-                <div class="notification-header">
-                    <h3>🔔 Notifications</h3>
+        <?php if ($is_logged_in): ?>
+            <!-- Notification Bell -->
+            <div class="notification-container">
+                <button class="notification-bell" id="notificationBell">
+                    🔔
                     <?php if($unread_count > 0): ?>
-                        <button class="mark-all-read" onclick="markAllRead()">Mark all as read</button>
+                        <span class="notification-badge"><?= $unread_count; ?></span>
                     <?php endif; ?>
-                </div>
-                <div class="notification-list" id="notificationList">
-                    <?php if(count($notifications) > 0): ?>
-                        <?php foreach($notifications as $notif): ?>
-                            <div class="notification-item <?= !$notif['is_read'] ? 'unread' : ''; ?>" onclick="markAsRead(<?= $notif['id']; ?>, '<?= $notif['type']; ?>', this)">
-                                <div class="notification-message"><?= htmlspecialchars($notif['message']); ?></div>
-                                <div class="notification-time"><?= date('M d, H:i', strtotime($notif['date'])); ?></div>
+                </button>
+                <div class="notification-dropdown" id="notificationDropdown">
+                    <div class="notification-header">
+                        <h3>🔔 Notifications</h3>
+                        <?php if($unread_count > 0): ?>
+                            <button class="mark-all-read" onclick="markAllRead()">Mark all as read</button>
+                        <?php endif; ?>
+                    </div>
+                    <div class="notification-list" id="notificationList">
+                        <?php if(count($notifications) > 0): ?>
+                            <?php foreach($notifications as $notif): ?>
+                                <div class="notification-item <?= !$notif['is_read'] ? 'unread' : ''; ?>" onclick="markAsRead(<?= $notif['id']; ?>, '<?= $notif['type']; ?>', this)">
+                                    <div class="notification-message"><?= htmlspecialchars($notif['message']); ?></div>
+                                    <div class="notification-time"><?= date('M d, H:i', strtotime($notif['date'])); ?></div>
+                                </div>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <div class="notification-empty">
+                                <div>🔔</div>
+                                <p>No new notifications</p>
                             </div>
-                        <?php endforeach; ?>
-                    <?php else: ?>
-                        <div class="notification-empty">
-                            <div>🔔</div>
-                            <p>No new notifications</p>
-                        </div>
-                    <?php endif; ?>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
-        </div>
-        <a href="logout.php" style="text-decoration: none; font-weight: 600; color:white">🚪 Logout</a>
+            <a href="logout.php" class="nav-auth-link">🚪 Logout</a>
+        <?php else: ?>
+            <a href="index.php" class="nav-auth-link">🔐 Login</a>
+        <?php endif; ?>
     </div>
 </div>
 
@@ -329,18 +331,73 @@ if ($discount_cars_count > 0) {
     </div>
 </div>
 
+<?php
+// Compute quick stats for the hero bar
+$total_res  = $conn->query("SELECT COUNT(*) as c FROM cars WHERE status != 'inactive'");
+$total_cars = $total_res->fetch_assoc()['c'] ?? 0;
+
+$active_res  = $conn->query("SELECT COUNT(*) as c FROM cars WHERE (status IS NULL OR status = 'active')");
+$active_cars = $active_res->fetch_assoc()['c'] ?? 0;
+
+$disc_res    = $conn->query("SELECT COUNT(DISTINCT car_id) as c FROM price_history ph JOIN cars c ON ph.car_id=c.id WHERE ph.new_price < ph.old_price AND (c.status IS NULL OR c.status='active')");
+$disc_cars   = $disc_res->fetch_assoc()['c'] ?? 0;
+
+$fav_count   = count($fav_ids);
+?>
+
+<div class="hero-stats-bar">
+    <div class="hero-stat">
+        <div class="hero-stat-icon cyan">🚗</div>
+        <div class="hero-stat-info">
+            <span class="hero-stat-num"><?= $total_cars ?></span>
+            <span class="hero-stat-label">Total Cars</span>
+        </div>
+    </div>
+    <div class="hero-stat">
+        <div class="hero-stat-icon green">🟢</div>
+        <div class="hero-stat-info">
+            <span class="hero-stat-num"><?= $active_cars ?></span>
+            <span class="hero-stat-label">Available</span>
+        </div>
+    </div>
+    <div class="hero-stat">
+        <div class="hero-stat-icon amber">🔥</div>
+        <div class="hero-stat-info">
+            <span class="hero-stat-num"><?= $disc_cars ?></span>
+            <span class="hero-stat-label">On Sale</span>
+        </div>
+    </div>
+    <div class="hero-stat">
+        <div class="hero-stat-icon purple">💖</div>
+        <div class="hero-stat-info">
+            <span class="hero-stat-num"><?= $fav_count ?></span>
+            <span class="hero-stat-label">Saved</span>
+        </div>
+    </div>
+</div>
+
+<?php $result_count = $cars->num_rows; ?>
+<div class="section-header">
+    <span class="section-title">Browse Cars</span>
+    <span class="section-count"><?= $result_count ?> result<?= $result_count != 1 ? 's' : '' ?></span>
+</div>
+
 <div class="container-cars">
-<?php if ($cars->num_rows == 0): ?>
-    <p style="padding: 40px; text-align: center; background: white; border-radius: 32px;">✨ No cars match your filters. Try adjusting ✨</p>
+<?php if ($result_count == 0): ?>
+    <div class="empty-state">
+        <span class="empty-state-icon">🔍</span>
+        <h3>No cars match your filters</h3>
+        <p>Try adjusting or resetting your search criteria.</p>
+    </div>
 <?php endif; ?>
 
+<?php $card_index = 0; ?>
 <?php while($row = $cars->fetch_assoc()):
+    $card_index++;
     $img_res = $conn->query("SELECT image FROM car_images WHERE car_id=".$row['id']." LIMIT 1");
     $img_data = $img_res->fetch_assoc();
     $image = $img_data['image'] ?? 'default.jpg';
     $is_sold = ($row['status'] ?? 'active') === 'sold';
-    
-    // Calculate discount in real-time - ONLY if new_price < old_price
     $has_discount = false;
     $original_price = $row['price'];
     $display_price = $row['price'];
@@ -355,22 +412,59 @@ if ($discount_cars_count > 0) {
         $discount_percent = $row['calculated_discount'];
         $save_amount = $original_price - $display_price;
     }
+
+    $is_featured = ($card_index % 5 === 0);
+
+    // Spec chip data
+    $mileage_fmt = '';
+    if (!empty($row['mileage'])) {
+        $mileage_fmt = number_format((int)$row['mileage'], 0, ',', '.') . ' km';
+    }
+    $transmission = htmlspecialchars($row['transmission'] ?? 'Manual');
+    $color        = htmlspecialchars($row['color'] ?? '');
+    $fuel_disp    = htmlspecialchars($row['fuel_type'] ?? 'Gasoline');
+    $view_count   = (int)($row['view_count'] ?? 0);
+    $fav_count_c  = (int)($row['favorite_count'] ?? 0);
 ?>
-    <div class="card" data-id="<?= $row['id']; ?>">
-        <img src="uploads/<?= htmlspecialchars($image); ?>" alt="<?= htmlspecialchars($row['name']); ?>" style="<?= $is_sold ? 'opacity: 0.7; filter: grayscale(0.3);' : ''; ?>">
-        
-        <?php if($is_sold): ?>
-            <div class="sold-badge">SOLD</div>
-        <?php endif; ?>
-        
-        <?php if($has_discount): ?>
-            <div class="discount-flag">🔥 -<?= $discount_percent; ?>% OFF!</div>
-        <?php endif; ?>
+    <div class="card <?= $is_featured ? 'featured-card' : '' ?>" data-id="<?= $row['id']; ?>"
+         data-name="<?= htmlspecialchars($row['name']); ?>"
+         data-price="<?= number_format($display_price, 0, ',', '.'); ?>"
+         data-year="<?= (int)$row['year']; ?>"
+         data-fuel="<?= $fuel_disp; ?>"
+         data-mileage="<?= $mileage_fmt; ?>"
+         data-transmission="<?= $transmission; ?>"
+         data-color="<?= $color; ?>"
+         data-views="<?= $view_count; ?>"
+         data-fav="<?= $fav_count_c; ?>"
+         data-img="uploads/<?= htmlspecialchars($image); ?>">
+        <div class="card-img-wrap <?= $is_sold ? 'is-sold' : '' ?>">
+            <div class="compare-check-wrap">
+                <input type="checkbox" class="compare-checkbox" title="Add to compare" onchange="toggleCompare(this)">
+            </div>
+            <img src="uploads/<?= htmlspecialchars($image); ?>" alt="<?= htmlspecialchars($row['name']); ?>">
+            <?php if($is_sold): ?>
+                <div class="sold-badge">SOLD</div>
+            <?php endif; ?>
+            <?php if($has_discount): ?>
+                <div class="discount-flag">🔥 -<?= $discount_percent; ?>% OFF!</div>
+            <?php endif; ?>
+        </div>
         
         <div class="card-content">
             <h3 class="card-title"><?= htmlspecialchars($row['name']); ?></h3>
-            <div class="meta"><?= htmlspecialchars($row['model']); ?> • <?= $row['year']; ?> • <?= htmlspecialchars($row['fuel_type'] ?? 'Gasoline'); ?> 🚗</div>
-            
+
+            <div class="chips-row">
+                <span class="chip chip-year"><?= (int)$row['year']; ?></span>
+                <span class="chip chip-fuel"><?= $fuel_disp; ?></span>
+                <span class="chip chip-trans"><?= $transmission; ?></span>
+                <?php if ($mileage_fmt): ?>
+                    <span class="chip chip-mile">📍 <?= $mileage_fmt; ?></span>
+                <?php endif; ?>
+                <?php if ($color): ?>
+                    <span class="chip chip-color">🎨 <?= $color; ?></span>
+                <?php endif; ?>
+            </div>
+
             <div class="price-container">
                 <?php if($has_discount): ?>
                     <span class="old-price">€<?= number_format($original_price, 0, ',', '.'); ?></span>
@@ -380,13 +474,20 @@ if ($discount_cars_count > 0) {
                     <span class="price">€<?= number_format($display_price, 0, ',', '.'); ?></span>
                 <?php endif; ?>
             </div>
-            
+
             <?php if($has_discount && $row['last_discount_date']): ?>
-                <div class="meta" style="background: #fef3c7; color: #92400e;">
-                    ⏰ Discount valid from <?= date('M d, Y', strtotime($row['last_discount_date'])); ?>
-                </div>
+                <div class="meta">⏰ Sale since <?= date('M d, Y', strtotime($row['last_discount_date'])); ?></div>
             <?php endif; ?>
-            
+
+            <div class="chips-row">
+                <?php if ($view_count > 0): ?>
+                    <span class="chip chip-views">👁 <?= $view_count; ?> view<?= $view_count != 1 ? 's' : ''; ?></span>
+                <?php endif; ?>
+                <?php if ($fav_count_c > 0): ?>
+                    <span class="chip chip-fav">❤️ <?= $fav_count_c; ?> saved</span>
+                <?php endif; ?>
+            </div>
+
             <div class="card-actions">
                 <a href="car_details.php?id=<?= $row['id']; ?>" class="btn primary">View Details →</a>
                 <?php 
@@ -394,9 +495,13 @@ if ($discount_cars_count > 0) {
                 $query_params['filter'] = $filter;
                 $ret = urlencode('user_page.php?' . http_build_query($query_params));
                 ?>
-                <a href="favorite.php?car_id=<?= $row['id']; ?>&return=<?= $ret ?>" class="save-link <?= in_array((int)$row['id'],$fav_ids) ? 'saved' : '' ?>">
-                    <?= in_array((int)$row['id'],$fav_ids) ? '💖 Unsave' : '🤍 Save' ?>
-                </a>
+                <?php if ($is_logged_in): ?>
+                    <a href="favorite.php?car_id=<?= $row['id']; ?>&return=<?= $ret ?>" class="save-link <?= in_array((int)$row['id'],$fav_ids) ? 'saved' : '' ?>">
+                        <?= in_array((int)$row['id'],$fav_ids) ? '💖 Unsave' : '🤍 Save' ?>
+                    </a>
+                <?php else: ?>
+                    <a href="index.php" class="save-link">🤍 Save</a>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -406,9 +511,9 @@ if ($discount_cars_count > 0) {
 <footer class="footer">
     <div class="footer-content">
         <div class="footer-brand">
-            <img src="assets/logo.jpeg" alt="logo" style="width: 44px; border-radius: 12px;">
-            <strong style="font-size: 1.4rem;">BML Cars</strong>
-            <p style="margin-top: 6px;">Premium car marketplace</p>
+            <img src="assets/logo.jpeg" alt="logo">
+            <strong>BML Cars</strong>
+            <p>Premium car marketplace</p>
         </div>
         <div class="footer-socials">
             <a href="https://www.instagram.com/lentiukaj/" target="_blank" class="footer-social-link">📷</a>
@@ -416,11 +521,30 @@ if ($discount_cars_count > 0) {
             <a href="https://wa.me/38349727260" target="_blank" class="footer-social-link">💬</a>
         </div>
     </div>
-    <div class="footer-bottom" style="text-align: center; margin-top: 28px;">&copy; 2026 BML Cars. All rights reserved.</div>
+    <div class="footer-bottom">&copy; 2026 BML Cars. All rights reserved.</div>
 </footer>
 
 <script src="user_page.js"></script>
-</body>
-</html>
+
+<!-- Compare Modal -->
+<div class="compare-modal-overlay" id="compareModalOverlay">
+    <div class="compare-modal">
+        <div class="compare-modal-header">
+            <h2>🔍 Side-by-Side Comparison</h2>
+            <button class="compare-close-btn" onclick="closeCompareModal()">&times;</button>
+        </div>
+        <div id="compareModalBody"></div>
+    </div>
+</div>
+
+<!-- Compare Floating Bar -->
+<div class="compare-bar" id="compareBar">
+    <span class="compare-bar-label">Compare</span>
+    <div class="compare-pills" id="comparePills"></div>
+    <div class="compare-bar-actions">
+        <button class="btn-compare" id="btnOpenCompare" onclick="openCompareModal()" disabled>Compare →</button>
+        <button class="btn-clear-compare" onclick="clearCompare()">Clear</button>
+    </div>
+</div>
 </body>
 </html>

@@ -36,8 +36,12 @@ if(thumbs){
 // modal open/close
 function openModal(){ if(overlay) overlay.classList.add('open'); document.body.style.overflow = 'hidden'; }
 function closeModal(){ if(overlay) overlay.classList.remove('open'); document.body.style.overflow = ''; }
+// Redirect to the main car gallery instead of login
 if(closeBtn) closeBtn.addEventListener('click', ()=>{ window.location.href = 'user_page.php'; });
-if(overlay) overlay.addEventListener('click', e => { if(e.target === overlay) window.location.href = 'user_page.php'; });
+
+if(overlay) overlay.addEventListener('click', e => { 
+    if(e.target === overlay) window.location.href = 'user_page.php'; 
+});
 document.addEventListener('keydown', e => { if(e.key === 'Escape') closeModal(); if(e.key === 'ArrowRight') show(idx+1); if(e.key === 'ArrowLeft') show(idx-1); });
 
 // Per-user Favorite Toggle via AJAX
@@ -48,10 +52,7 @@ function toggleFavorite(event) {
     const carId = favBtn.dataset.carId;
     const isFavorited = favBtn.dataset.favorited === 'true';
     
-    // Disable button during request
-    favBtn.disabled = true;
-    
-    // Send AJAX request
+    // Check if user is logged in via AJAX response
     fetch('toggle_favorite.php', {
         method: 'POST',
         headers: {
@@ -61,6 +62,14 @@ function toggleFavorite(event) {
     })
     .then(response => response.json())
     .then(data => {
+        if (!data.success && data.message === 'Not logged in') {
+            // User is not logged in
+            if (confirm('You need to log in to add favorites.\n\nRedirect to login page?')) {
+                window.location.href = 'index.php';
+            }
+            return;
+        }
+        
         if (data.success) {
             // Update button state
             favBtn.textContent = data.button_text;
@@ -81,9 +90,6 @@ function toggleFavorite(event) {
     .catch(error => {
         console.error('Error:', error);
         alert('An error occurred while updating your favorite');
-    })
-    .finally(() => {
-        favBtn.disabled = false;
     });
 }
 

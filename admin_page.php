@@ -9,6 +9,10 @@ if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'admin') {
 
 // Add fuel_type column if it doesn't exist
 $conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS fuel_type VARCHAR(50) DEFAULT 'Gasoline'");
+// Add mileage, transmission, color columns if they don't exist
+$conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS mileage INT UNSIGNED NULL DEFAULT NULL AFTER fuel_type");
+$conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS transmission ENUM('Manual','Automatic','Semi-Automatic') NOT NULL DEFAULT 'Manual' AFTER mileage");
+$conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS color VARCHAR(60) NULL DEFAULT NULL AFTER transmission");
 
 // Add sold_date column for tracking when cars are sold
 $conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS sold_date DATETIME DEFAULT NULL");
@@ -495,9 +499,13 @@ if (isset($_POST['add_car'])) {
     $price = (float)$_POST['price'];
     $year = (int)$_POST['year'];
     $description = $conn->real_escape_string($_POST['description']);
-    $fuel_type = $conn->real_escape_string($_POST['fuel_type'] ?? 'Gasoline');
+    $fuel_type    = $conn->real_escape_string($_POST['fuel_type']    ?? 'Gasoline');
+    $mileage      = isset($_POST['mileage']) && $_POST['mileage'] !== '' ? (int)$_POST['mileage'] : 'NULL';
+    $transmission = $conn->real_escape_string($_POST['transmission'] ?? 'Manual');
+    $color        = $conn->real_escape_string($_POST['color']        ?? '');
+    $mileage_sql  = ($mileage === 'NULL') ? 'NULL' : "'$mileage'";
 
-    $conn->query("INSERT INTO cars (name, model, price, year, description, fuel_type, view_count, favorite_count) VALUES ('$name','$model','$price','$year','$description', '$fuel_type', 0, 0)");
+    $conn->query("INSERT INTO cars (name, model, price, year, description, fuel_type, mileage, transmission, color, view_count, favorite_count) VALUES ('$name','$model','$price','$year','$description','$fuel_type',$mileage_sql,'$transmission','$color',0,0)");
     $car_id = $conn->insert_id;
 
     if (!empty($_FILES['images']['name'][0])) {
@@ -522,7 +530,11 @@ if (isset($_POST['update_car'])) {
     $new_price = (float)$_POST['price'];
     $year = (int)$_POST['year'];
     $description = $conn->real_escape_string($_POST['description']);
-    $fuel_type = $conn->real_escape_string($_POST['fuel_type'] ?? 'Gasoline');
+    $fuel_type    = $conn->real_escape_string($_POST['fuel_type']    ?? 'Gasoline');
+    $mileage      = isset($_POST['mileage']) && $_POST['mileage'] !== '' ? (int)$_POST['mileage'] : null;
+    $transmission = $conn->real_escape_string($_POST['transmission'] ?? 'Manual');
+    $color        = $conn->real_escape_string($_POST['color']        ?? '');
+    $mileage_sql  = ($mileage === null) ? 'NULL' : "'$mileage'";
     
     $current_car = $conn->query("SELECT price FROM cars WHERE id=$id")->fetch_assoc();
     $old_price = $current_car['price'];
@@ -533,7 +545,7 @@ if (isset($_POST['update_car'])) {
         exit();
     }
     
-    $conn->query("UPDATE cars SET name='$name', model='$model', price='$new_price', year='$year', description='$description', fuel_type='$fuel_type' WHERE id=$id");
+    $conn->query("UPDATE cars SET name='$name', model='$model', price='$new_price', year='$year', description='$description', fuel_type='$fuel_type', mileage=$mileage_sql, transmission='$transmission', color='$color' WHERE id=$id");
     
     if ($old_price != $new_price) {
         $discount_amount = $old_price - $new_price;
@@ -1142,6 +1154,24 @@ $activeTab = $_GET['tab'] ?? 'dashboard';
                             <option value="LPG">LPG</option>
                             <option value="CNG">CNG</option>
                         </select>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px;">
+                    <div class="form-group">
+                        <label for="carMileage">Mileage (km)</label>
+                        <input type="number" name="mileage" id="carMileage" min="0" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                        <label for="carTransmission">Transmission</label>
+                        <select name="transmission" id="carTransmission">
+                            <option value="Manual">Manual</option>
+                            <option value="Automatic">Automatic</option>
+                            <option value="Semi-Automatic">Semi-Automatic</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="carColor">Color</label>
+                        <input type="text" name="color" id="carColor" placeholder="e.g. Pearl White">
                     </div>
                 </div>
                 <div class="form-group">

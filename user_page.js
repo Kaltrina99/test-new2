@@ -43,17 +43,19 @@ toggleBtn.addEventListener('click', (e) => {
 const notificationBell = document.getElementById('notificationBell');
 const notificationDropdown = document.getElementById('notificationDropdown');
 
-notificationBell.addEventListener('click', (e) => {
-    e.stopPropagation();
-    notificationDropdown.classList.toggle('show');
-});
+if (notificationBell && notificationDropdown) {
+    notificationBell.addEventListener('click', (e) => {
+        e.stopPropagation();
+        notificationDropdown.classList.toggle('show');
+    });
 
-// Close dropdown when clicking outside
-document.addEventListener('click', (e) => {
-    if (!notificationBell.contains(e.target) && !notificationDropdown.contains(e.target)) {
-        notificationDropdown.classList.remove('show');
-    }
-});
+    // Close dropdown when clicking outside
+    document.addEventListener('click', (e) => {
+        if (!notificationBell.contains(e.target) && !notificationDropdown.contains(e.target)) {
+            notificationDropdown.classList.remove('show');
+        }
+    });
+}
 
 function markAsRead(carId, type, element) {
     fetch('', {
@@ -129,7 +131,7 @@ document.getElementById('clear-filters').addEventListener('click', () => {
 
 function setStatusFilter(status) {
     const urlParams = new URLSearchParams(window.location.search);
-    let newUrl = 'index.php?filter=' + status;
+    let newUrl = 'user_page.php?filter=' + status;
     const searchVal = urlParams.get('search');
     const minP = urlParams.get('min_price');
     const maxP = urlParams.get('max_price');
@@ -183,3 +185,112 @@ mainForm.addEventListener('submit', function() {
 
 // Initial update for toggle button text
 updateToggleButtonText();
+
+// ── Compare Feature ─────────────────────────────────────────────
+const compareBar     = document.getElementById('compareBar');
+const comparePills   = document.getElementById('comparePills');
+const btnOpenCompare = document.getElementById('btnOpenCompare');
+const MAX_COMPARE    = 3;
+
+let compareList = []; // [{id, name, card}]
+
+function toggleCompare(checkbox) {
+    const card = checkbox.closest('.card');
+    const id   = card.dataset.id;
+    const name = card.dataset.name;
+
+    if (checkbox.checked) {
+        if (compareList.length >= MAX_COMPARE) {
+            checkbox.checked = false;
+            return;
+        }
+        compareList.push({ id, name, card });
+    } else {
+        compareList = compareList.filter(c => c.id !== id);
+    }
+    renderCompareBar();
+}
+
+function renderCompareBar() {
+    comparePills.innerHTML = '';
+    compareList.forEach(item => {
+        const pill = document.createElement('div');
+        pill.className = 'compare-pill';
+        pill.innerHTML = `${item.name} <span class="compare-pill-remove" onclick="removeFromCompare('${item.id}')">✕</span>`;
+        comparePills.appendChild(pill);
+    });
+
+    const hasMin = compareList.length >= 2;
+    compareBar.classList.toggle('visible', compareList.length > 0);
+    btnOpenCompare.disabled = !hasMin;
+}
+
+function removeFromCompare(id) {
+    const item = compareList.find(c => c.id === id);
+    if (item) {
+        const cb = item.card.querySelector('.compare-checkbox');
+        if (cb) cb.checked = false;
+    }
+    compareList = compareList.filter(c => c.id !== id);
+    renderCompareBar();
+}
+
+function clearCompare() {
+    compareList.forEach(item => {
+        const cb = item.card.querySelector('.compare-checkbox');
+        if (cb) cb.checked = false;
+    });
+    compareList = [];
+    renderCompareBar();
+}
+
+function openCompareModal() {
+    if (compareList.length < 2) return;
+
+    const rows = [
+        { label: 'Photo',         key: 'img',          isImg: true  },
+        { label: 'Year',          key: 'year'                        },
+        { label: 'Fuel',          key: 'fuel'                        },
+        { label: 'Transmission',  key: 'transmission'                },
+        { label: 'Mileage',       key: 'mileage'                     },
+        { label: 'Color',         key: 'color'                       },
+        { label: 'Price',         key: 'price'                       },
+        { label: 'Views',         key: 'views'                       },
+        { label: 'Saved',         key: 'fav'                         },
+    ];
+
+    const cars = compareList.map(c => c.card.dataset);
+
+    let html = '<table class="compare-table"><thead><tr><th>Spec</th>';
+    cars.forEach(c => { html += `<th>${c.name}</th>`; });
+    html += '</tr></thead><tbody>';
+
+    rows.forEach(row => {
+        html += `<tr${row.isImg ? ' class="compare-img-row"' : ''}><td>${row.label}</td>`;
+        cars.forEach(c => {
+            const val = c[row.key] || '—';
+            if (row.isImg) {
+                html += `<td><img src="${val}" alt="car"></td>`;
+            } else if (row.key === 'price') {
+                html += `<td><strong>€${val}</strong></td>`;
+            } else {
+                html += `<td>${val || '—'}</td>`;
+            }
+        });
+        html += '</tr>';
+    });
+
+    html += '</tbody></table>';
+
+    document.getElementById('compareModalBody').innerHTML = html;
+    document.getElementById('compareModalOverlay').classList.add('active');
+}
+
+function closeCompareModal() {
+    document.getElementById('compareModalOverlay').classList.remove('active');
+}
+
+// Close compare modal on overlay click
+document.getElementById('compareModalOverlay').addEventListener('click', function(e) {
+    if (e.target === this) closeCompareModal();
+});
