@@ -1,103 +1,14 @@
 <?php
 require_once 'config.php';
+require_once 'includes/notification_service.php';
 session_start();
 
 $user_email = $_SESSION['email'] ?? null;
 $is_logged_in = !empty($user_email);
 
-$fav_ids = [];
-if ($user_email) {
-    $res = $conn->query("SELECT car_id FROM favorites WHERE user_email='".$conn->real_escape_string($user_email)."'");
-    while ($f = $res->fetch_assoc()) {
-        $fav_ids[] = (int)$f['car_id'];
-    }
-}
-
-// Check for notifications on favorited cars (discounts or sold status)
-$notifications = [];
-$unread_count = 0;
-
-if (!empty($fav_ids)) {
-    $fav_ids_str = implode(',', $fav_ids);
-    
-    // Check for discounted favorited cars (calculate discount in real-time)
-    $discount_check = $conn->query("
-        SELECT DISTINCT c.id, c.name, 
-               ph.old_price, ph.new_price, ph.changed_at,
-               ROUND(((ph.old_price - ph.new_price) / ph.old_price) * 100) as discount_percentage,
-               'discount' as notification_type
-        FROM price_history ph
-        JOIN cars c ON ph.car_id = c.id
-        WHERE ph.car_id IN ($fav_ids_str) 
-        AND ph.new_price < ph.old_price
-        AND (c.status IS NULL OR c.status = 'active')
-        AND ph.changed_at > DATE_SUB(NOW(), INTERVAL 7 DAY)
-        ORDER BY ph.changed_at DESC
-    ");
-    
-    while ($notif = $discount_check->fetch_assoc()) {
-        // Check if user has seen this notification
-        $seen_check = $conn->query("SELECT * FROM user_notifications WHERE user_email='$user_email' AND car_id='{$notif['id']}' AND notification_type='discount' AND is_read=1");
-        $is_read = $seen_check->num_rows > 0;
-        
-        $notifications[] = [
-            'id' => $notif['id'],
-            'name' => $notif['name'],
-            'type' => 'discount',
-            'message' => "🎉 {$notif['name']} is now on sale! -{$notif['discount_percentage']}% OFF!",
-            'old_price' => $notif['old_price'],
-            'new_price' => $notif['new_price'],
-            'date' => $notif['changed_at'],
-            'is_read' => $is_read
-        ];
-        if (!$is_read) $unread_count++;
-    }
-    
-    // Check for sold favorited cars
-    $sold_check = $conn->query("
-        SELECT id, name, status, updated_at
-        FROM cars 
-        WHERE id IN ($fav_ids_str) 
-        AND status = 'sold'
-        AND updated_at > DATE_SUB(NOW(), INTERVAL 7 DAY)
-        ORDER BY updated_at DESC
-    ");
-    
-    while ($notif = $sold_check->fetch_assoc()) {
-        $seen_check = $conn->query("SELECT * FROM user_notifications WHERE user_email='$user_email' AND car_id='{$notif['id']}' AND notification_type='sold' AND is_read=1");
-        $is_read = $seen_check->num_rows > 0;
-        
-        $notifications[] = [
-            'id' => $notif['id'],
-            'name' => $notif['name'],
-            'type' => 'sold',
-            'message' => "🔴 {$notif['name']} has been sold! Check out other similar cars.",
-            'date' => $notif['updated_at'],
-            'is_read' => $is_read
-        ];
-        if (!$is_read) $unread_count++;
-    }
-}
-
-// Mark notification as read when clicked
-if (isset($_POST['mark_read'])) {
-    $car_id = (int)$_POST['car_id'];
-    $type = $conn->real_escape_string($_POST['type']);
-    $conn->query("INSERT INTO user_notifications (user_email, car_id, notification_type, is_read) 
-                  VALUES ('$user_email', $car_id, '$type', 1) 
-                  ON DUPLICATE KEY UPDATE is_read=1, read_at=NOW()");
-    exit(json_encode(['success' => true]));
-}
-
-// Mark all as read
-if (isset($_POST['mark_all_read'])) {
-    foreach ($notifications as $notif) {
-        $conn->query("INSERT INTO user_notifications (user_email, car_id, notification_type, is_read) 
-                      VALUES ('$user_email', '{$notif['id']}', '{$notif['type']}', 1) 
-                      ON DUPLICATE KEY UPDATE is_read=1, read_at=NOW()");
-    }
-    exit(json_encode(['success' => true]));
-}
+$fav_ids = get_favorite_car_ids($conn, $user_email);
+[$notifications, $unread_count] = build_user_notifications($conn, $user_email, $fav_ids);
+handle_notification_actions($conn, $user_email, $notifications);
 
 $filter = $_GET['filter'] ?? 'all';
 $filter_favorite = $_GET['filter_favorite'] ?? 'all';
@@ -217,76 +128,19 @@ if ($discount_cars_count > 0) {
 <head>
 <meta charset="UTF-8">
 <title>BML Cars - Modern Search</title>
-<link rel="stylesheet" href="user_page.css">
+<link rel="stylesheet" href="css/user_page.css">
 </head>
 <body data-has-active-filters="<?= $has_active_filters ? 'true' : 'false' ?>">
 
-<div class="navbar">
-    <div class="nav-left">
-        <div class="nav-logo-wrap">
-            <img src="assets/logo.jpeg" alt="BML">
-        </div>
-        <span class="nav-brand">BML Cars</span>
-    </div>
-
-    <form method="GET" class="nav-filters" id="mainFilterForm" style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-        <div class="search-wrapper">
-            <span class="search-icon">🔍</span>
-            <input type="text" name="search" class="modern-search" placeholder="Find your dream car..." value="<?= htmlspecialchars($_GET['search'] ?? '') ?>" id="searchInput" autocomplete="off">
-            <button type="button" class="clear-search" id="clearSearchBtn" aria-label="Clear">✕</button>
-        </div>
-        <button type="submit" class="btn-filter">Search</button>
-        <button type="button" id="toggleFilterBtn" class="toggle-filter-btn <?= $panel_open ? 'active' : '' ?>">
-            <span>⚙️</span> Filters
-            <?php if ($has_active_filters): ?>
-                <span class="active-filter-badge">Active</span>
-            <?php endif; ?>
-        </button>
-        
-       
-        <button type="button" id="clear-filters" class="btn-reset">Reset</button>
-    </form>
-
-    <div class="nav-right" style="display: flex; gap: 18px; align-items: center;">
-        <?php if ($is_logged_in): ?>
-            <!-- Notification Bell -->
-            <div class="notification-container">
-                <button class="notification-bell" id="notificationBell">
-                    🔔
-                    <?php if($unread_count > 0): ?>
-                        <span class="notification-badge"><?= $unread_count; ?></span>
-                    <?php endif; ?>
-                </button>
-                <div class="notification-dropdown" id="notificationDropdown">
-                    <div class="notification-header">
-                        <h3>🔔 Notifications</h3>
-                        <?php if($unread_count > 0): ?>
-                            <button class="mark-all-read" onclick="markAllRead()">Mark all as read</button>
-                        <?php endif; ?>
-                    </div>
-                    <div class="notification-list" id="notificationList">
-                        <?php if(count($notifications) > 0): ?>
-                            <?php foreach($notifications as $notif): ?>
-                                <div class="notification-item <?= !$notif['is_read'] ? 'unread' : ''; ?>" onclick="markAsRead(<?= $notif['id']; ?>, '<?= $notif['type']; ?>', this)">
-                                    <div class="notification-message"><?= htmlspecialchars($notif['message']); ?></div>
-                                    <div class="notification-time"><?= date('M d, H:i', strtotime($notif['date'])); ?></div>
-                                </div>
-                            <?php endforeach; ?>
-                        <?php else: ?>
-                            <div class="notification-empty">
-                                <div>🔔</div>
-                                <p>No new notifications</p>
-                            </div>
-                        <?php endif; ?>
-                    </div>
-                </div>
-            </div>
-            <a href="logout.php" class="nav-auth-link">🚪 Logout</a>
-        <?php else: ?>
-            <a href="index.php" class="nav-auth-link">🔐 Login</a>
-        <?php endif; ?>
-    </div>
+<?php if (isset($_SESSION['_admin_backup'])): ?>
+<div class="impersonation-banner">
+    <span>👁️ Viewing as <strong><?= htmlspecialchars($_SESSION['name']); ?></strong> (<?= htmlspecialchars($_SESSION['email']); ?>)</span>
+    <a href="stop_impersonate.php">← Return to Admin</a>
 </div>
+<style>body { padding-top: 44px; }</style>
+<?php endif; ?>
+
+<?php include __DIR__ . '/components/user_navbar.php'; ?>
 
 <?php if ($discount_notification && (!isset($_COOKIE['discount_notif_closed']) || $_COOKIE['discount_notif_closed'] != '1')): ?>
 <div class="notification-banner" id="discountNotification">
@@ -298,38 +152,7 @@ if ($discount_cars_count > 0) {
 </div>
 <?php endif; ?>
 
-<div id="filterPanel" class="filter-panel <?= $panel_open ? 'show' : '' ?>">
-    <div class="filter-row">
-        <div class="filter-group">
-            <label>💰 MIN PRICE (€)</label>
-            <input type="number" name="min_price" form="mainFilterForm" placeholder="0" value="<?= htmlspecialchars($_GET['min_price'] ?? '') ?>">
-        </div>
-        <div class="filter-group">
-            <label>💰 MAX PRICE (€)</label>
-            <input type="number" name="max_price" form="mainFilterForm" placeholder="Any" value="<?= htmlspecialchars($_GET['max_price'] ?? '') ?>">
-        </div>
-        <div class="filter-group">
-            <label>⭐ FAVORITES</label>
-            <select name="filter_favorite" form="mainFilterForm">
-                <option value="all" <?= ($filter_favorite === 'all') ? 'selected' : ''; ?>>All Cars</option>
-                <option value="fav" <?= ($filter_favorite === 'fav') ? 'selected' : ''; ?>>❤️ Only Favorites</option>
-            </select>
-        </div>
-        <div class="filter-group">
-            <label>📊 SORT BY</label>
-            <select name="sort_by" form="mainFilterForm">
-                <option value="newest" <?= ($sort_by === 'newest') ? 'selected' : ''; ?>>Newest First</option>
-                <option value="price-asc" <?= ($sort_by === 'price-asc') ? 'selected' : ''; ?>>Price: Low → High</option>
-                <option value="price-desc" <?= ($sort_by === 'price-desc') ? 'selected' : ''; ?>>Price: High → Low</option>
-            </select>
-        </div>
-    </div>
-    <div class="status-filters">
-        <a href="javascript:void(0)" onclick="setStatusFilter('all')" class="status-badge all <?= ($filter === 'all') ? 'active' : ''; ?>">🚗 All Cars</a>
-        <a href="javascript:void(0)" onclick="setStatusFilter('active')" class="status-badge active <?= ($filter === 'active') ? 'active-status' : ''; ?>">🟢 Active</a>
-        <a href="javascript:void(0)" onclick="setStatusFilter('sold')" class="status-badge sold <?= ($filter === 'sold') ? 'active-status' : ''; ?>">🔴 Sold</a>
-    </div>
-</div>
+<?php include __DIR__ . '/components/user_filter_panel.php'; ?>
 
 <?php
 // Compute quick stats for the hero bar
@@ -508,43 +331,10 @@ $fav_count   = count($fav_ids);
 <?php endwhile; ?>
 </div>
 
-<footer class="footer">
-    <div class="footer-content">
-        <div class="footer-brand">
-            <img src="assets/logo.jpeg" alt="logo">
-            <strong>BML Cars</strong>
-            <p>Premium car marketplace</p>
-        </div>
-        <div class="footer-socials">
-            <a href="https://www.instagram.com/lentiukaj/" target="_blank" class="footer-social-link">📷</a>
-            <a href="https://www.tiktok.com/@bml.cars0" target="_blank" class="footer-social-link">🎵</a>
-            <a href="https://wa.me/38349727260" target="_blank" class="footer-social-link">💬</a>
-        </div>
-    </div>
-    <div class="footer-bottom">&copy; 2026 BML Cars. All rights reserved.</div>
-</footer>
+<?php include __DIR__ . '/components/user_footer.php'; ?>
 
-<script src="user_page.js"></script>
+<?php include __DIR__ . '/components/user_compare_ui.php'; ?>
 
-<!-- Compare Modal -->
-<div class="compare-modal-overlay" id="compareModalOverlay">
-    <div class="compare-modal">
-        <div class="compare-modal-header">
-            <h2>🔍 Side-by-Side Comparison</h2>
-            <button class="compare-close-btn" onclick="closeCompareModal()">&times;</button>
-        </div>
-        <div id="compareModalBody"></div>
-    </div>
-</div>
-
-<!-- Compare Floating Bar -->
-<div class="compare-bar" id="compareBar">
-    <span class="compare-bar-label">Compare</span>
-    <div class="compare-pills" id="comparePills"></div>
-    <div class="compare-bar-actions">
-        <button class="btn-compare" id="btnOpenCompare" onclick="openCompareModal()" disabled>Compare →</button>
-        <button class="btn-clear-compare" onclick="clearCompare()">Clear</button>
-    </div>
-</div>
+<script src="js/user_page.js"></script>
 </body>
 </html>

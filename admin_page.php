@@ -17,6 +17,35 @@ $conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS color VARCHAR(60) NULL D
 // Add sold_date column for tracking when cars are sold
 $conn->query("ALTER TABLE cars ADD COLUMN IF NOT EXISTS sold_date DATETIME DEFAULT NULL");
 
+// Add is_active column to users if not exists
+$conn->query("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active TINYINT(1) NOT NULL DEFAULT 1");
+
+// Contract template settings table
+$conn->query("CREATE TABLE IF NOT EXISTS contract_settings (
+    setting_key   VARCHAR(80)  NOT NULL PRIMARY KEY,
+    setting_value TEXT         NOT NULL
+)");
+// Seed defaults only if table is empty
+$existing = $conn->query("SELECT COUNT(*) as n FROM contract_settings")->fetch_assoc();
+if ((int)$existing['n'] === 0) {
+    $defaults = [
+        'seller_name'         => 'BML Cars - Automotive Dealership',
+        'seller_address'      => '[Dealership Address]',
+        'seller_phone'        => '[Contact Number]',
+        'seller_email'        => '[Contact Email]',
+        'payment_terms'       => 'Full payment upon delivery of the vehicle. Payment methods accepted: Bank Transfer, Cash, or Certified Check.',
+        'section_condition'   => 'The vehicle is sold in "AS IS" condition with all faults and defects. The buyer acknowledges that they have inspected the vehicle and accepts its current condition. The seller makes no warranties, express or implied, regarding the vehicle\'s condition, performance, or fitness for any particular purpose.',
+        'section_transfer'    => 'Upon full payment, the seller shall transfer ownership of the vehicle to the buyer. The buyer is responsible for all registration, licensing, and insurance costs associated with the vehicle after the sale.',
+        'section_delivery'    => "Full payment of the purchase price\nCompletion of all necessary paperwork\nVerification of buyer's identification",
+        'section_governing'   => 'This agreement shall be governed by and construed in accordance with the laws of the jurisdiction where the sale takes place.',
+        'section_important'   => 'This is a legally binding document. By signing below, both parties acknowledge that they have read, understood, and agreed to all terms and conditions outlined in this agreement.',
+        'footer_note'         => 'This contract is generated electronically and is legally binding. Keep a copy for your records.',
+    ];
+    $stmt = $conn->prepare("INSERT INTO contract_settings (setting_key, setting_value) VALUES (?, ?)");
+    foreach ($defaults as $k => $v) { $stmt->bind_param("ss", $k, $v); $stmt->execute(); }
+    $stmt->close();
+}
+
 // Delete individual image
 if (isset($_GET['delete_image'])) {
     $image_id = (int)$_GET['delete_image'];
@@ -36,8 +65,11 @@ if (isset($_GET['delete_image'])) {
     exit();
 }
 
-// Function to generate Word document contract
-function generateContract($car, $customer_name, $customer_email, $customer_phone, $conn) {
+// Contract generation extracted to includes/generate_contract.php
+require_once __DIR__ . '/includes/generate_contract.php';
+
+// Dummy to satisfy old references — function now lives in the include above
+if (false) { function generateContract($car, $customer_name, $customer_email, $customer_phone, $conn) {
     // Get car images
     $img_result = $conn->query("SELECT image FROM car_images WHERE car_id=" . $car['id'] . " LIMIT 1");
     $car_image = $img_result->fetch_assoc();
@@ -291,7 +323,7 @@ function generateContract($car, $customer_name, $customer_email, $customer_phone
     header('Content-Disposition: attachment; filename="' . $filename . '"');
     echo $html;
     exit();
-}
+} }
 
 /* UPDATE CAR STATUS */
 if (isset($_POST['update_status'])) {
@@ -326,18 +358,23 @@ if (isset($_POST['update_status'])) {
 /* MARK AS SOLD WITH CONTRACT */
 if (isset($_POST['mark_as_sold'])) {
     $id = (int)$_POST['car_id'];
-    $status = 'sold';
-    $customer_name = $conn->real_escape_string($_POST['customer_name']);
-    $customer_email = $conn->real_escape_string($_POST['customer_email']);
-    $customer_phone = $conn->real_escape_string($_POST['customer_phone']);
-    
-    $car_info = $conn->query("SELECT * FROM cars WHERE id=$id")->fetch_assoc();
-    
-    if ($car_info['status'] != 'sold') {
-        $conn->query("UPDATE cars SET status='$status', sold_date = NOW() WHERE id=$id");
-        generateContract($car_info, $customer_name, $customer_email, $customer_phone, $conn);
+
+    $car_info = $conn->query("SELECT status FROM cars WHERE id=$id")->fetch_assoc();
+
+    if ($car_info && $car_info['status'] != 'sold') {
+        $conn->query("UPDATE cars SET status='sold', sold_date = NOW() WHERE id=$id");
         $conn->query("UPDATE admin_notifications SET is_read=1 WHERE car_id=$id AND notification_type='old_listing'");
-        $_SESSION['success_message'] = "✅ Car marked as sold! Contract generated and downloaded.";
+
+        // Store customer data in session so generate_contract.php can stream the file
+        $_SESSION['pending_contract'] = [
+            'car_id'         => $id,
+            'customer_name'  => $_POST['customer_name'],
+            'customer_email' => $_POST['customer_email'],
+            'customer_phone' => $_POST['customer_phone'],
+        ];
+
+        $_SESSION['success_message'] = "✅ Car marked as sold! Contract will download automatically.";
+        header("Location: admin_page.php?tab=cars&download_contract=1");
         exit();
     } else {
         $_SESSION['error_message'] = "❌ Car is already marked as sold.";
@@ -575,6 +612,90 @@ if (isset($_POST['update_car'])) {
     exit();
 }
 
+/* ── USER MANAGEMENT ACTIONS ─────────────────────────────────── */
+
+/* TOGGLE USER ACTIVE / INACTIVE */
+if (isset($_POST['toggle_user_status'])) {
+    $uid = (int)$_POST['user_id'];
+    // Prevent deactivating yourself
+    $target = $conn->query("SELECT email, is_active, role FROM users WHERE id=$uid")->fetch_assoc();
+    if ($target && $target['email'] !== $_SESSION['email']) {
+        $new_status = $target['is_active'] ? 0 : 1;
+        $conn->query("UPDATE users SET is_active=$new_status WHERE id=$uid");
+        $label = $new_status ? 'activated' : 'deactivated';
+        $_SESSION['success_message'] = "✅ User {$label} successfully.";
+    } else {
+        $_SESSION['error_message'] = "❌ Cannot deactivate your own account.";
+    }
+    header("Location: admin_page.php?tab=users");
+    exit();
+}
+
+/* SAVE USER EDIT */
+if (isset($_POST['save_user'])) {
+    $uid     = (int)$_POST['user_id'];
+    $uname   = trim($_POST['user_name'] ?? '');
+    $uemail  = trim($_POST['user_email'] ?? '');
+    $urole   = in_array($_POST['user_role'] ?? '', ['user','admin']) ? $_POST['user_role'] : 'user';
+    $upass   = $_POST['user_password'] ?? '';
+
+    // Basic validation
+    if ($uname === '' || $uemail === '' || !filter_var($uemail, FILTER_VALIDATE_EMAIL)) {
+        $_SESSION['error_message'] = "❌ Invalid name or email.";
+        header("Location: admin_page.php?tab=users");
+        exit();
+    }
+    // Check email uniqueness (excluding current user)
+    $dup = $conn->query("SELECT id FROM users WHERE email='" . $conn->real_escape_string($uemail) . "' AND id<>$uid")->fetch_assoc();
+    if ($dup) {
+        $_SESSION['error_message'] = "❌ Email already in use by another account.";
+        header("Location: admin_page.php?tab=users");
+        exit();
+    }
+
+    $sname  = $conn->real_escape_string($uname);
+    $semail = $conn->real_escape_string($uemail);
+
+    if ($upass !== '') {
+        $hashed = password_hash($upass, PASSWORD_DEFAULT);
+        $conn->query("UPDATE users SET name='$sname', email='$semail', role='$urole', password='$hashed' WHERE id=$uid");
+    } else {
+        $conn->query("UPDATE users SET name='$sname', email='$semail', role='$urole' WHERE id=$uid");
+    }
+    // If admin just renamed/re-emailed their own account, sync the session
+    if ($conn->query("SELECT email FROM users WHERE id=$uid")->fetch_assoc()['email'] === $_SESSION['email']
+        || $semail === $_SESSION['email']) {
+        $_SESSION['name']  = $uname;
+        $_SESSION['email'] = $uemail;
+    }
+    $_SESSION['success_message'] = "✅ User updated successfully.";
+    header("Location: admin_page.php?tab=users");
+    exit();
+}
+
+/* IMPERSONATE USER */
+if (isset($_POST['impersonate_user'])) {
+    $uid = (int)$_POST['user_id'];
+    $target = $conn->query("SELECT id, name, email, role, is_active FROM users WHERE id=$uid")->fetch_assoc();
+    if ($target && $target['role'] !== 'admin' && $target['is_active']) {
+        // Backup admin session
+        $_SESSION['_admin_backup'] = [
+            'name'  => $_SESSION['name'],
+            'email' => $_SESSION['email'],
+            'role'  => $_SESSION['role'],
+        ];
+        // Switch to the impersonated user
+        $_SESSION['name']  = $target['name'];
+        $_SESSION['email'] = $target['email'];
+        $_SESSION['role']  = 'user';
+        header("Location: user_page.php");
+        exit();
+    }
+    $_SESSION['error_message'] = "❌ Cannot impersonate this account.";
+    header("Location: admin_page.php?tab=users");
+    exit();
+}
+
 /* LOAD FOR EDIT */
 $editCar = null;
 $car_images = [];
@@ -619,6 +740,18 @@ $old_cars = $conn->query("SELECT c.id, c.name, c.price, c.created_at, c.status, 
 $old_cars_data = [];
 while($row = $old_cars->fetch_assoc()) { $old_cars_data[] = $row; }
 
+/* Users list for Users tab */
+$users_list_query = $conn->query("
+    SELECT u.id, u.name, u.email, u.role, u.is_active, u.created_at,
+           COUNT(DISTINCT f.id) as fav_count
+    FROM users u
+    LEFT JOIN favorites f ON f.user_email = u.email
+    GROUP BY u.id
+    ORDER BY u.created_at DESC
+");
+$users_list = [];
+while ($row = $users_list_query->fetch_assoc()) { $users_list[] = $row; }
+
 $activeTab = $_GET['tab'] ?? 'dashboard';
 ?>
 
@@ -628,668 +761,58 @@ $activeTab = $_GET['tab'] ?? 'dashboard';
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Admin Panel - BML Cars</title>
-<link rel="stylesheet" href="admin_page.css">
+<link rel="stylesheet" href="css/admin_page.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 
 <body data-daily-views='<?= json_encode($daily_views_data); ?>' data-top-viewed='<?= json_encode($top_viewed_data); ?>' data-top-favorited='<?= json_encode($top_favorited_data); ?>'>
 
-<div class="navbar">
-   <div class="nav-left">
-        <img src="assets/logo.jpeg" alt="logo">
-        <div class="brand">
-            <strong>BML Cars</strong>
-        </div>
-    </div>
-    <div>
-        <a href="logout.php" style="text-decoration: none; color: white;">Logout</a>
-    </div>
-</div>
+<?php include __DIR__ . '/components/admin_navbar.php'; ?>
 
 <div class="admin-box">
 
-    <!-- Display Alert Messages -->
-    <?php if (isset($_SESSION['error_message'])): ?>
-        <div class="alert-error" onclick="this.style.display='none'">
-            <?php echo htmlspecialchars($_SESSION['error_message']); ?>
-        </div>
-        <?php unset($_SESSION['error_message']); ?>
-    <?php endif; ?>
-    
-    <?php if (isset($_SESSION['success_message'])): ?>
-        <div class="alert-success" onclick="this.style.display='none'">
-            <?php echo htmlspecialchars($_SESSION['success_message']); ?>
-        </div>
-        <?php unset($_SESSION['success_message']); ?>
-    <?php endif; ?>
+    <?php include __DIR__ . '/components/admin_alerts.php'; ?>
+    <?php include __DIR__ . '/components/admin_tabs.php'; ?>
 
-    <!-- Tab Navigation -->
-    <div class="admin-tabs">
-        <a href="admin_page.php?tab=dashboard" class="<?= $activeTab === 'dashboard' ? 'active' : ''; ?>">📊 Dashboard</a>
-        <a href="admin_page.php?tab=cars" class="<?= $activeTab === 'cars' ? 'active' : ''; ?>">🚗 Manage Cars</a>
-        <a href="admin_page.php?tab=pricing" class="<?= $activeTab === 'pricing' ? 'active' : ''; ?>">💰 Price History</a>
-        <a href="admin_page.php?tab=actions" class="<?= $activeTab === 'actions' ? 'active' : ''; ?>">
-            ⚡ Actions Needed
-            <?php if(count($old_cars_data) > 0): ?>
-                <span class="notification-badge"><?= count($old_cars_data); ?></span>
-            <?php endif; ?>
-        </a>
-    </div>
+        <?php include __DIR__ . '/components/admin_tab_dashboard.php'; ?>
 
-    <!-- DASHBOARD TAB -->
-    <div id="dashboard" class="tab-content <?= $activeTab === 'dashboard' ? 'active' : ''; ?>">
-        
-        <div style="display: flex; justify-content: flex-end; margin-bottom: 20px;">
-            <div class="export-dropdown">
-                <button class="export-btn">
-                    <i class="fas fa-file-excel"></i> Export Data
-                </button>
-                <div class="export-dropdown-content">
-                    <a href="?export_excel=1&export_type=cars"><i class="fas fa-car"></i> Export Cars List</a>
-                    <a href="?export_excel=1&export_type=price_history"><i class="fas fa-history"></i> Export Price History</a>
-                    <a href="?export_excel=1&export_type=dashboard_stats"><i class="fas fa-chart-line"></i> Export Dashboard Stats</a>
-                </div>
-            </div>
-        </div>
-        
-        
-        <div class="stats-grid">
-            <div class="stat-card">
-                <h3>Total Cars</h3>
-                <div class="number"><?= $total_cars; ?></div>
-            </div>
-            <div class="stat-card">
-                <h3>Total Views</h3>
-                <div class="number"><?= number_format($total_views); ?></div>
-            </div>
-            <div class="stat-card">
-                <h3>Total Favorites</h3>
-                <div class="number"><?= number_format($total_favorites); ?></div>
-            </div>
-            <div class="stat-card stat-card-discount">
-                <h3>💰 Total Discounts Given</h3>
-                <div class="number">€<?= number_format($total_discount_amount, 0, ',', '.'); ?></div>
-            </div>
-            <div class="stat-card">
-                <h3>Price Reductions</h3>
-                <div class="number"><?= $total_price_reductions; ?></div>
-            </div>
-            <div class="stat-card stat-card-discount">
-                <h3>Avg Discount</h3>
-                <div class="number"><?= round($avg_discount); ?>%</div>
-            </div>
-        </div>
-        
-        <div class="charts-grid">
-            <div class="chart-container">
-                <h3>📈 Views Last 7 Days</h3>
-                <div class="chart-wrapper">
-                    <canvas id="dailyViewsChart"></canvas>
-                </div>
-            </div>
-            <div class="chart-container">
-                <h3>💰 Discount Trends (Last 7 Days)</h3>
-                <div class="chart-wrapper">
-                    <canvas id="discountTrendsChart"></canvas>
-                </div>
-            </div>
-            <div class="chart-container">
-                <h3>🏷️ Top 5 Biggest Discounts</h3>
-                <div class="chart-wrapper">
-                    <canvas id="topDiscountedChart"></canvas>
-                </div>
-            </div>
-            <div class="chart-container">
-                <h3>🏆 Top 5 - Views vs Favorites</h3>
-                <div class="chart-wrapper">
-                    <canvas id="topComparison"></canvas>
-                </div>
-            </div>
-        </div>
-        
-        <div class="lists-grid">
-            <div class="list-container">
-                <h3>👀 Top 5 Viewed Cars</h3>
-                <div id="topViewedList">
-                    <?php if(count($top_viewed_data) > 0): ?>
-                        <?php foreach($top_viewed_data as $index => $car): ?>
-                            <div class="list-item">
-                                <span class="list-item-name"><?= ($index + 1) . ". " . htmlspecialchars($car['name']); ?></span>
-                                <span class="list-item-count"><?= $car['view_count']; ?> views</span>
-                            </div>
-                        <?php endforeach; ?>
-                    <?php else: ?>
-                        <p style="color: #9ca3af; text-align: center;">No views yet</p>
-                    <?php endif; ?>
-                </div>
-            </div>
-            <div class="list-container">
-                <h3>❤️ Top 5 Favorited Cars</h3>
-                <div id="topFavoritedList">
-                    <?php if(count($top_favorited_data) > 0): ?>
-                        <?php foreach($top_favorited_data as $index => $car): ?>
-                            <div class="list-item">
-                                <span class="list-item-name"><?= ($index + 1) . ". " . htmlspecialchars($car['name']); ?></span>
-                                <span class="list-item-count"><?= $car['favorite_count']; ?> ❤️</span>
-                            </div>
-                        <?php endforeach; ?>
-                    <?php else: ?>
-                        <p style="color: #9ca3af; text-align: center;">No favorites yet</p>
-                    <?php endif; ?>
-                </div>
-            </div>
-            <div class="list-container">
-                <h3>🏷️ Top 5 Discounted Cars</h3>
-                <div id="topDiscountedList">
-                    <?php 
-                    $top_discounted = $conn->query("SELECT DISTINCT c.id, c.name, ph.discount_percentage, ph.new_price, ph.old_price FROM price_history ph JOIN cars c ON ph.car_id = c.id WHERE ph.discount_percentage > 0 ORDER BY ph.discount_percentage DESC LIMIT 5");
-                    if($top_discounted->num_rows > 0): ?>
-                        <?php while($discount = $top_discounted->fetch_assoc()): ?>
-                            <div class="list-item">
-                                <span class="list-item-name"><?= htmlspecialchars($discount['name']); ?></span>
-                                <span class="list-item-count discount-positive" style="background:#fee2e2;">-<?= round($discount['discount_percentage']); ?>%</span>
-                            </div>
-                        <?php endwhile; ?>
-                    <?php else: ?>
-                        <p style="color: #9ca3af; text-align: center;">No discounts applied yet</p>
-                    <?php endif; ?>
-                </div>
-            </div>
-        </div>
-    </div>
 
-    <!-- CARS MANAGEMENT TAB -->
-    <div id="cars" class="tab-content <?= $activeTab === 'cars' ? 'active' : ''; ?>">
-        
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; flex-wrap: wrap; gap: 15px;">
-            <h3 style="margin: 0; color: #111827;">All Cars</h3>
-            <div style="display: flex; gap: 10px;">
-                <div class="export-dropdown">
-                    <button class="export-btn" style="background: #1e7e34; padding: 10px 20px;">
-                        <i class="fas fa-file-excel"></i> Export
-                    </button>
-                    <div class="export-dropdown-content">
-                        <a href="?export_excel=1&export_type=cars"><i class="fas fa-car"></i> Export Cars List</a>
-                        <a href="?export_excel=1&export_type=price_history"><i class="fas fa-history"></i> Export Price History</a>
-                        <a href="?export_excel=1&export_type=dashboard_stats"><i class="fas fa-chart-line"></i> Export Dashboard Stats</a>
-                    </div>
-                </div>
-                <button class="btn-submit" onclick="openAddModal()" style="margin: 0;">➕ Add New Car</button>
-            </div>
-        </div>
-        
-        <div class="search-filter-container">
-            <div class="search-bar">
-                <i class="fas fa-search"></i>
-                <input type="text" id="carsSearch" placeholder="Search by name, model, or description..." onkeyup="filterCarsTable()">
-            </div>
-            <div class="filter-options">
-                <select id="carsStatusFilter" onchange="filterCarsTable()">
-                    <option value="all">All Status</option>
-                    <option value="active">Active</option>
-                    <option value="sold">Sold</option>
-                    <option value="inactive">Inactive</option>
-                </select>
-                <select id="carsFuelFilter" onchange="filterCarsTable()">
-                    <option value="all">All Fuel Types</option>
-                    <?php 
-                    $fuel_types_result = $conn->query("SELECT DISTINCT fuel_type FROM cars");
-                    while($ft = $fuel_types_result->fetch_assoc()): ?>
-                        <option value="<?= htmlspecialchars($ft['fuel_type']); ?>"><?= htmlspecialchars($ft['fuel_type']); ?></option>
-                    <?php endwhile; ?>
-                </select>
-                <select id="carsYearFilter" onchange="filterCarsTable()">
-                    <option value="all">All Years</option>
-                    <?php 
-                    $years_result = $conn->query("SELECT DISTINCT year FROM cars ORDER BY year DESC");
-                    while($yr = $years_result->fetch_assoc()): ?>
-                        <option value="<?= $yr['year']; ?>"><?= $yr['year']; ?></option>
-                    <?php endwhile; ?>
-                </select>
-                <div class="price-range-filter">
-                    <input type="number" id="minPrice" placeholder="Min Price" onkeyup="filterCarsTable()">
-                    <span>-</span>
-                    <input type="number" id="maxPrice" placeholder="Max Price" onkeyup="filterCarsTable()">
-                </div>
-                <button class="btn-clear-filters" onclick="clearCarsFilters()">
-                    <i class="fas fa-times"></i> Clear Filters
-                </button>
-            </div>
-        </div>
 
-        <div class="cars-table-wrapper">
-            <table class="cars-table" id="carsTable">
-            <thead>
-                <tr>
-                    <th>Image</th>
-                    <th>Name</th>
-                    <th>Model</th>
-                    <th>Price</th>
-                    <th>Year</th>
-                    <th>Fuel</th>
-                    <th>Status</th>
-                    <th>Age (Days)</th>
-                    <th>Views</th>
-                    <th>Favorites</th>
-                    <th>Actions</th>
-                </tr>
-            </thead>
-            <tbody id="carsTableBody">
-            <?php 
-            $cars = $conn->query("SELECT * FROM cars ORDER BY id DESC");
-            while($row = $cars->fetch_assoc()):
-                $img = $conn->query("SELECT image FROM car_images WHERE car_id=".$row['id']." LIMIT 1")->fetch_assoc();
-                $image = $img['image'] ?? 'default.jpg';
-                $fav_count = $conn->query("SELECT COUNT(*) as count FROM favorites WHERE car_id=".$row['id'])->fetch_assoc()['count'];
-                $last_price_change = $conn->query("SELECT old_price, new_price, discount_percentage FROM price_history WHERE car_id=".$row['id']." ORDER BY changed_at DESC LIMIT 1")->fetch_assoc();
-                $created = new DateTime($row['created_at']);
-                $now = new DateTime();
-                $days_old = $now->diff($created)->days;
-            ?>
-            <tr data-status="<?= strtolower($row['status']); ?>" data-fuel="<?= htmlspecialchars($row['fuel_type']); ?>" data-year="<?= $row['year']; ?>" data-price="<?= $row['price']; ?>" data-name="<?= strtolower(htmlspecialchars($row['name'])); ?>" data-model="<?= strtolower(htmlspecialchars($row['model'])); ?>" data-description="<?= strtolower(htmlspecialchars($row['description'])); ?>">
-                <td><img src="uploads/<?= $image; ?>" class="car-thumb"></td>
-                <td><strong><?= htmlspecialchars($row['name']); ?></strong></td>
-                <td><?= htmlspecialchars($row['model']); ?></td>
-                <td class="price-cell">
-                    <?php if($last_price_change && $last_price_change['discount_percentage'] > 0): ?>
-                        <span class="old-price-cell">€<?= number_format($last_price_change['old_price'], 0, ',', '.'); ?></span><br>
-                    <?php endif; ?>
-                    €<?= number_format($row['price'], 0, ',', '.'); ?>
-                    <?php if($last_price_change && $last_price_change['discount_percentage'] > 0): ?>
-                        <span class="badge badge-discount">-<?= round($last_price_change['discount_percentage']); ?>%</span>
-                    <?php endif; ?>
-                   </td>
-                <td><?= $row['year']; ?></td>
-                <td><?= htmlspecialchars($row['fuel_type']); ?></td>
-                <td>
-                    <form method="POST" style="display: inline;" onsubmit="return confirmStatusChange(this);">
-                        <input type="hidden" name="car_id" value="<?= $row['id']; ?>">
-                        <select name="status" onchange="this.form.submit();" class="status-select" data-car-name="<?= htmlspecialchars($row['name']); ?>" data-current-status="<?= $row['status']; ?>">
-                            <option value="active" <?= ($row['status'] == 'active') ? 'selected' : ''; ?>>Active</option>
-                            <option value="sold" <?= ($row['status'] == 'sold') ? 'selected' : ''; ?>>Sold</option>
-                            <option value="inactive" <?= ($row['status'] == 'inactive') ? 'selected' : ''; ?>>Inactive</option>
-                        </select>
-                        <input type="hidden" name="update_status" value="1">
-                    </form>
-                 </td>
-                <td><span style="<?= ($days_old > 100) ? 'color: #dc2626; font-weight: bold;' : ''; ?>"><?= $days_old; ?></span></td>
-                <td><span class="badge badge-views">👀 <?= $row['view_count'] ?? 0; ?></span></td>
-                <td><span class="badge badge-fav">❤️ <?= $fav_count; ?></span></td>
-                <td class="actions-cell">
-                    <?php if($row['status'] != 'sold'): ?>
-                    <button class="btn-action btn-edit" onclick="openSoldModal(<?= $row['id']; ?>, '<?= htmlspecialchars($row['name']); ?>', <?= $row['price']; ?>)">✅ Mark as Sold</button>
-                    <?php endif; ?>
-                    <button class="btn-action btn-edit" onclick="openEditModal(<?= $row['id']; ?>, '<?= htmlspecialchars($row['name']); ?>', '<?= htmlspecialchars($row['model']); ?>', <?= $row['price']; ?>, <?= $row['year']; ?>, '<?= htmlspecialchars($row['description']); ?>', '<?= htmlspecialchars($row['fuel_type']); ?>')">✏️ Edit</button>
-                    <button class="btn-action btn-delete" onclick="openDeleteModal(<?= $row['id']; ?>, '<?= htmlspecialchars($row['name']); ?>')">🗑️ Delete</button>
-                    <button class="btn-action btn-history" onclick="viewPriceHistory(<?= $row['id']; ?>, '<?= htmlspecialchars($row['name']); ?>')">📊 History</button>
-                 </td>
-             </tr>
-            <?php endwhile; ?>
-            </tbody>
-            </table>
-        </div>
-        <div id="carsNoResults" class="no-results-message" style="display: none;">
-            <i class="fas fa-search"></i>
-            <p>No cars match your search criteria.</p>
-        </div>
-    </div>
+        <?php include __DIR__ . '/components/admin_tab_cars.php'; ?>
 
-    <!-- PRICE HISTORY TAB -->
-    <div id="pricing" class="tab-content <?= $activeTab === 'pricing' ? 'active' : ''; ?>">
-        <div class="actions-container">
-            <div class="section-header">
-                <h2>💰 Price Change History</h2>
-                <span class="action-badge"><?= $total_history; ?> total changes</span>
-            </div>
-            
-            <div class="info-message">
-                <p>📊 Track all price changes, discounts, and reversions. You can revert changes or delete history entries as needed.</p>
-            </div>
-            
-            <div class="search-filter-container">
-                <div class="search-bar">
-                    <i class="fas fa-search"></i>
-                    <input type="text" id="historySearch" placeholder="Search by car name..." onkeyup="filterHistoryTable()">
-                </div>
-                <div class="filter-options">
-                    <select id="historyTypeFilter" onchange="filterHistoryTable()">
-                        <option value="all">All Types</option>
-                        <option value="discount">Discount</option>
-                        <option value="revert">Revert</option>
-                    </select>
-                    <select id="historyDateFilter" onchange="filterHistoryTable()">
-                        <option value="all">All Time</option>
-                        <option value="today">Today</option>
-                        <option value="week">Last 7 Days</option>
-                        <option value="month">Last 30 Days</option>
-                    </select>
-                    <button class="btn-clear-filters" onclick="clearHistoryFilters()">
-                        <i class="fas fa-times"></i> Clear Filters
-                    </button>
-                </div>
-            </div>
-            
-            <?php if($all_price_history->num_rows > 0): ?>
-                <form method="POST" id="bulkDeleteForm" action="">
-                    <div class="bulk-actions-bar" id="bulkActionsBar" style="display: none;">
-                        <div class="selection-info">
-                            <span id="selectedCount">0</span> entries selected
-                        </div>
-                        <div class="bulk-buttons">
-                            <button type="button" class="btn-bulk-delete" onclick="confirmBulkDelete()">
-                                🗑️ Delete Selected
-                            </button>
-                        </div>
-                    </div>
-                    
-                    <table class="price-history-table" id="historyTable">
-                        <thead>
-                            <tr>
-                                <th class="checkbox-column"><input type="checkbox" id="selectAll" onclick="toggleSelectAll(this)"></th>
-                                <th>Car</th><th>Old Price</th><th>New Price</th><th>Discount</th><th>% Off</th><th>Type</th><th>Changed By</th><th>Date</th><th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="historyTableBody">
-                            <?php while($change = $all_price_history->fetch_assoc()): ?>
-                                <?php $isRevert = ($change['change_type'] == 'revert'); ?>
-                                <tr data-type="<?= $isRevert ? 'revert' : 'discount'; ?>" data-car-name="<?= strtolower(htmlspecialchars($change['car_name'])); ?>" data-date="<?= $change['changed_at']; ?>">
-                                    <td class="checkbox-column"><input type="checkbox" name="selected_history_ids[]" value="<?= $change['id']; ?>" class="history-checkbox" onclick="updateSelectionCount()"></td>
-                                    <td><strong><?= htmlspecialchars($change['car_name']); ?></strong></td>
-                                    <td class="old-price">€<?= number_format($change['old_price'], 0, ',', '.'); ?></td>
-                                    <td class="new-price">€<?= number_format($change['new_price'], 0, ',', '.'); ?></td>
-                                    <td><?php if($change['discount_amount'] > 0 && !$isRevert): ?><span class="discount-badge discount-positive">-€<?= number_format($change['discount_amount'], 0, ',', '.'); ?></span><?php elseif($isRevert): ?><span class="discount-badge revert-badge">↩️ Revert</span><?php else: ?>€0<?php endif; ?></td>
-                                    <td><?php if($change['discount_percentage'] > 0 && !$isRevert): ?><span class="discount-badge discount-positive">-<?= round($change['discount_percentage']); ?>%</span><?php elseif($isRevert): ?><span class="discount-badge revert-badge">↩️ Restored</span><?php else: ?>0%<?php endif; ?></td>
-                                    <td><?= $isRevert ? '<span class="badge badge-revert">Reverted</span>' : '<span class="badge badge-discount">Discount</span>'; ?></td>
-                                    <td><?= htmlspecialchars($change['changed_by']); ?></td>
-                                    <td><?= date('M d, Y H:i', strtotime($change['changed_at'])); ?></td>
-                                    <td class="actions-cell">
-                                        <?php if(!$isRevert && $change['discount_amount'] > 0): ?>
-                                            <form method="POST" style="display: inline;" onsubmit="return confirm('⚠️ Reverting will change the car price back to €<?= number_format($change['old_price'], 0, ',', '.'); ?>. Continue?');">
-                                                <input type="hidden" name="history_id" value="<?= $change['id']; ?>">
-                                                <input type="hidden" name="car_id" value="<?= $change['car_id']; ?>">
-                                                <input type="hidden" name="revert_price" value="1">
-                                                <button type="submit" class="btn-action btn-revert" title="Revert to old price">↩️ Revert</button>
-                                            </form>
-                                        <?php endif; ?>
-                                        <a href="?delete_history=<?= $change['id']; ?>&tab=pricing" class="btn-action btn-delete" onclick="return confirm('❌ Delete this history entry? This action cannot be undone.')" title="Delete entry">🗑️</a>
-                                    </td>
-                                </tr>
-                            <?php endwhile; ?>
-                        </tbody>
-                    </table>
-                    <input type="hidden" name="bulk_delete_history" value="1" id="bulkDeleteInput">
-                </form>
-                
-                <?php if($total_pages > 1): ?>
-                    <div class="pagination">
-                        <?php if($page > 1): ?><a href="?tab=pricing&page=<?= $page - 1; ?>">← Previous</a><?php endif; ?>
-                        <?php for($i = 1; $i <= $total_pages; $i++): ?>
-                            <?= $i == $page ? '<span class="active-page">'.$i.'</span>' : '<a href="?tab=pricing&page='.$i.'">'.$i.'</a>'; ?>
-                        <?php endfor; ?>
-                        <?php if($page < $total_pages): ?><a href="?tab=pricing&page=<?= $page + 1; ?>">Next →</a><?php endif; ?>
-                    </div>
-                <?php endif; ?>
-                
-                <div id="historyNoResults" class="no-results-message" style="display: none;">
-                    <i class="fas fa-search"></i>
-                    <p>No price history entries match your search criteria.</p>
-                </div>
-            <?php else: ?>
-                <div class="empty-state">
-                    <h3>No price changes recorded yet</h3>
-                    <p>When you update car prices, the history will appear here.</p>
-                </div>
-            <?php endif; ?>
-        </div>
-    </div>
 
-    <!-- ACTIONS NEEDED TAB -->
-    <div id="actions" class="tab-content <?= $activeTab === 'actions' ? 'active' : ''; ?>">
-        <div class="actions-container">
-            <div class="section-header">
-                <h2>⚡ Actions Needed</h2>
-                <?php if(count($old_cars_data) > 0): ?>
-                    <span class="action-badge" id="actionsCount"><?= count($old_cars_data); ?> cars need attention</span>
-                <?php endif; ?>
-            </div>
-            
-            <div class="info-message">
-                <p>📌 <strong>Inventory Management:</strong> Listings older than 100 days may become stale. Update prices, refresh images, or mark as sold to keep your inventory fresh and engaging for customers.</p>
-            </div>
-            
-            <div class="search-filter-container">
-                <div class="search-bar">
-                    <i class="fas fa-search"></i>
-                    <input type="text" id="actionsSearch" placeholder="Search by car name..." onkeyup="filterActionsTable()">
-                </div>
-                <div class="filter-options">
-                    <select id="actionsDaysFilter" onchange="filterActionsTable()">
-                        <option value="all">All Days</option>
-                        <option value="100">100+ Days</option>
-                        <option value="150">150+ Days</option>
-                        <option value="200">200+ Days</option>
-                    </select>
-                    <div class="price-range-filter">
-                        <input type="number" id="actionsMinPrice" placeholder="Min Price" onkeyup="filterActionsTable()">
-                        <span>-</span>
-                        <input type="number" id="actionsMaxPrice" placeholder="Max Price" onkeyup="filterActionsTable()">
-                    </div>
-                    <button class="btn-clear-filters" onclick="clearActionsFilters()">
-                        <i class="fas fa-times"></i> Clear Filters
-                    </button>
-                </div>
-            </div>
-            
-            <?php if(count($old_cars_data) > 0): ?>
-                <div class="old-cars-list" id="oldCarsList">
-                    <?php foreach($old_cars_data as $old_car): ?>
-                        <div class="old-car-card" data-days="<?= $old_car['days_old']; ?>" data-price="<?= $old_car['price']; ?>" data-name="<?= strtolower(htmlspecialchars($old_car['name'])); ?>" data-status="active">
-                            <div class="old-car-info">
-                                <div class="old-car-details">
-                                    <div class="old-car-name"><?= htmlspecialchars($old_car['name']); ?></div>
-                                    <div class="old-car-meta">
-                                        <span>📅 Posted <?= $old_car['days_old']; ?> days ago</span>
-                                        <span>💰 €<?= number_format($old_car['price'], 0, ',', '.'); ?></span>
-                                        <span class="days-warning">⚠️ Over 100 days</span>
-                                    </div>
-                                </div>
-                                <div class="old-car-actions">
-                                    <button class="btn-update" onclick="editPriceFor(<?= $old_car['id']; ?>)">💰 Update Price</button>
-                                    <button class="btn-sold" onclick="openSoldModal(<?= $old_car['id']; ?>, '<?= htmlspecialchars($old_car['name']); ?>', <?= $old_car['price']; ?>)">✔️ Mark as Sold</button>
-                                </div>
-                            </div>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-                <div id="actionsNoResults" class="no-results-message" style="display: none;">
-                    <i class="fas fa-search"></i>
-                    <p>No cars match your search criteria.</p>
-                </div>
-            <?php else: ?>
-                <div class="empty-state">
-                    <h3>✨ All caught up!</h3>
-                    <p>No cars older than 100 days need attention.</p>
-                </div>
-            <?php endif; ?>
-        </div>
-    </div>
+
+        <?php include __DIR__ . '/components/admin_tab_pricing.php'; ?>
+
+
+
+        <?php include __DIR__ . '/components/admin_tab_users.php'; ?>
+
+
+
+        <?php include __DIR__ . '/components/admin_tab_actions.php'; ?>
+
 
 </div>
 
-<!-- ADD/EDIT CAR MODAL -->
-<div id="carModal" class="modal-overlay">
-    <div class="modal modal-large">
-        <div class="modal-header">
-            <h2 id="modalTitle">➕ Add New Car</h2>
-            <button class="modal-close" onclick="closeCarModal()">&times;</button>
-        </div>
-        <form method="POST" enctype="multipart/form-data" id="carForm" class="modal-form">
-            <input type="hidden" name="car_id" id="carId" value="">
-            <div class="modal-body">
-                <div class="form-group">
-                    <label for="carName">Car Name</label>
-                    <input type="text" name="name" id="carName" required>
-                </div>
-                <div class="form-group">
-                    <label for="carModel">Model</label>
-                    <input type="text" name="model" id="carModel" required>
-                </div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px;">
-                    <div class="form-group">
-                        <label for="carPrice">Price (€)</label>
-                        <input type="number" name="price" id="carPrice" step="0.01" required>
-                    </div>
-                    <div class="form-group">
-                        <label for="carYear">Year</label>
-                        <input type="number" name="year" id="carYear" required>
-                    </div>
-                    <div class="form-group">
-                        <label for="carFuelType">Fuel Type</label>
-                        <select name="fuel_type" id="carFuelType" required>
-                            <option value="Gasoline">Gasoline</option>
-                            <option value="Diesel">Diesel</option>
-                            <option value="Electric">Electric</option>
-                            <option value="Hybrid">Hybrid</option>
-                            <option value="LPG">LPG</option>
-                            <option value="CNG">CNG</option>
-                        </select>
-                    </div>
-                </div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px;">
-                    <div class="form-group">
-                        <label for="carMileage">Mileage (km)</label>
-                        <input type="number" name="mileage" id="carMileage" min="0" placeholder="Optional">
-                    </div>
-                    <div class="form-group">
-                        <label for="carTransmission">Transmission</label>
-                        <select name="transmission" id="carTransmission">
-                            <option value="Manual">Manual</option>
-                            <option value="Automatic">Automatic</option>
-                            <option value="Semi-Automatic">Semi-Automatic</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="carColor">Color</label>
-                        <input type="text" name="color" id="carColor" placeholder="e.g. Pearl White">
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label for="carDescription">Description</label>
-                    <textarea name="description" id="carDescription"></textarea>
-                </div>
-                
-                <!-- Current Images Display - Will be populated by JavaScript -->
-                <div id="currentImagesContainer" style="margin-top: 20px; display: none;">
-                    <label style="display: block; margin-bottom: 10px; font-weight: 600; color: #374151;">Current Images</label>
-                    <div id="currentImagesList" style="display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px;"></div>
-                </div>
-                
-                <div class="form-group">
-                    <label for="carImages">Upload New Images</label>
-                    <input type="file" name="images[]" id="carImages" multiple accept="image/*">
-                    <small style="color: #6b7280; display: block; margin-top: 5px;">You can upload multiple images. Existing images will be preserved.</small>
-                </div>
-                
-                <!-- Image Preview for new uploads -->
-                <div id="imagePreviewContainer" style="margin-top: 15px; display: none;">
-                    <label style="display: block; margin-bottom: 10px; font-weight: 600; color: #374151;">New Images Preview</label>
-                    <div id="imagePreviewList" style="display: flex; flex-wrap: wrap; gap: 15px;"></div>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn-modal btn-modal-secondary" onclick="closeCarModal()">Cancel</button>
-                <button type="submit" name="add_car" id="submitBtn" class="btn-modal btn-modal-primary">➕ Add Car</button>
-            </div>
-        </form>
-    </div>
-</div>
+<?php include __DIR__ . '/components/admin_modals.php'; ?>
 
-<div id="soldModal" class="modal-overlay">
-    <div class="modal sold-modal">
-        <div class="modal-header">
-            <h2>✅ Mark as Sold & Generate Contract</h2>
-            <button class="modal-close" onclick="closeSoldModal()">&times;</button>
-        </div>
-        <form method="POST" id="soldForm" onsubmit="return confirmSoldWithContract();">
-            <input type="hidden" name="car_id" id="soldCarId" value="">
-            <input type="hidden" name="mark_as_sold" value="1">
-            <div class="modal-body">
-                <p><strong id="soldCarName"></strong> - Price: <strong id="soldCarPrice"></strong></p>
-                <div class="form-group">
-                    <label for="customerName">Customer Name *</label>
-                    <input type="text" name="customer_name" id="customerName" required>
-                </div>
-                <div class="form-group">
-                    <label for="customerEmail">Customer Email</label>
-                    <input type="email" name="customer_email" id="customerEmail">
-                </div>
-                <div class="form-group">
-                    <label for="customerPhone">Customer Phone *</label>
-                    <input type="text" name="customer_phone" id="customerPhone" required>
-                </div>
-                <div class="info-message">
-                    <p>📄 A Word document contract will be generated and downloaded automatically.</p>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn-modal btn-modal-secondary" onclick="closeSoldModal()">Cancel</button>
-                <button type="submit" class="btn-modal btn-modal-primary">✅ Confirm Sale & Generate Contract</button>
-            </div>
-        </form>
-    </div>
-</div>
+<?php if (isset($_GET['download_contract'])): ?>
+<script>
+    // Trigger contract download without blocking the page
+    (function() {
+        var a = document.createElement('a');
+        a.href = 'generate_contract.php';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    })();
+</script>
+<?php endif; ?>
 
-<div id="priceHistoryModal" class="modal-overlay">
-    <div class="modal modal-large">
-        <div class="modal-header">
-            <h2 id="priceHistoryTitle">💰 Price History</h2>
-            <button class="modal-close" onclick="closePriceHistoryModal()">&times;</button>
-        </div>
-        <div class="modal-body">
-            <div id="priceHistoryContent"></div>
-            <div style="margin-top: 20px; text-align: center;">
-                <a href="#" id="deleteAllHistoryLink" class="btn-action btn-delete" style="display: none;" onclick="return confirm('⚠️ Delete ALL price history for this car? This action cannot be undone.');">🗑️ Delete All History for This Car</a>
-            </div>
-        </div>
-        <div class="modal-footer">
-            <button class="btn-modal btn-modal-secondary" onclick="closePriceHistoryModal()">Close</button>
-        </div>
-    </div>
-</div>
-
-<div id="deleteModal" class="modal-overlay">
-    <div class="modal">
-        <div class="modal-header">
-            <h2>⚠️ Delete Car</h2>
-            <button class="modal-close" onclick="closeDeleteModal()">&times;</button>
-        </div>
-        <div class="modal-body">
-            <p>Are you sure you want to delete <strong id="deletCarName"></strong>?<br><br><strong style="color: #dc2626;">This action cannot be undone.</strong></p>
-        </div>
-        <div class="modal-footer">
-            <button class="btn-modal btn-modal-secondary" onclick="closeDeleteModal()">❌ Cancel</button>
-            <a id="deleteLink" href="#" class="btn-modal btn-modal-danger">🗑️ Delete Permanently</a>
-        </div>
-    </div>
-</div>
-
-<div id="confirmBulkDeleteModal" class="modal-overlay">
-    <div class="modal">
-        <div class="modal-header">
-            <h2>⚠️ Confirm Bulk Delete</h2>
-            <button class="modal-close" onclick="closeConfirmBulkDeleteModal()">&times;</button>
-        </div>
-        <div class="modal-body">
-            <p>Are you sure you want to delete <strong id="bulkDeleteCount"></strong> price history entries?<br><br><strong style="color: #dc2626;">This action cannot be undone.</strong></p>
-        </div>
-        <div class="modal-footer">
-            <button class="btn-modal btn-modal-secondary" onclick="closeConfirmBulkDeleteModal()">❌ Cancel</button>
-            <button class="btn-modal btn-modal-danger" onclick="submitBulkDelete()">🗑️ Delete Permanently</button>
-        </div>
-    </div>
-</div>
-
-<script src="admin_page.js"></script>
+<script src="js/admin_page.js"></script>
 </body>
 </html>
+

@@ -5,28 +5,50 @@ require_once 'config.php';
 
 if (isset($_POST['register'])) {
 
-    $name = $_POST['name'];
-    $email = $_POST['email'];
-    $password = password_hash($_POST['password'], PASSWORD_DEFAULT);
+    $name = trim($_POST['name'] ?? '');
+    $email = trim($_POST['email'] ?? '');
+    $plain_password = $_POST['password'] ?? '';
+
+    if ($name === '' || $email === '' || $plain_password === '') {
+        $_SESSION['register_error'] = 'All registration fields are required.';
+        $_SESSION['active_form'] = 'register';
+        header("Location: index.php");
+        exit();
+    }
+
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $_SESSION['register_error'] = 'Please enter a valid email address.';
+        $_SESSION['active_form'] = 'register';
+        header("Location: index.php");
+        exit();
+    }
+
+    $password = password_hash($plain_password, PASSWORD_DEFAULT);
 
     // gjithmonë user (security fix)
     $role = "user";
 
-    $checkEmail = $conn->query("SELECT email FROM users WHERE email ='$email'");
+    $checkEmail = $conn->prepare("SELECT email FROM users WHERE email = ? LIMIT 1");
+    $checkEmail->bind_param("s", $email);
+    $checkEmail->execute();
+    $email_result = $checkEmail->get_result();
 
-    if($checkEmail->num_rows > 0) {
+    if($email_result->num_rows > 0) {
 
         $_SESSION['register_error'] = 'Email is already registered!';
         $_SESSION['active_form'] = 'register';
 
     } else {
-
-        $conn->query("INSERT INTO users (name, email, password, role) 
-                      VALUES ('$name', '$email', '$password', '$role')");
+        $insert = $conn->prepare("INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)");
+        $insert->bind_param("ssss", $name, $email, $password, $role);
+        $insert->execute();
+        $insert->close();
 
         // 🔥 FIX: pas register ktheje në login form
         $_SESSION['active_form'] = 'login';
     }
+
+    $checkEmail->close();
 
     header("Location: index.php");
     exit();
@@ -34,10 +56,20 @@ if (isset($_POST['register'])) {
 
 if(isset($_POST['login'])) {
 
-    $email = $_POST['email'];
-    $password = $_POST['password'];
+    $email = trim($_POST['email'] ?? '');
+    $password = $_POST['password'] ?? '';
 
-    $result = $conn->query("SELECT * FROM users WHERE email ='$email'");
+    if ($email === '' || $password === '') {
+        $_SESSION['login_error'] = 'Email and password are required.';
+        $_SESSION['active_form'] = 'login';
+        header("Location: index.php");
+        exit();
+    }
+
+    $stmt = $conn->prepare("SELECT id, name, email, password, role FROM users WHERE email = ? LIMIT 1");
+    $stmt->bind_param("s", $email);
+    $stmt->execute();
+    $result = $stmt->get_result();
 
     if($result->num_rows > 0) {
 
@@ -60,6 +92,8 @@ if(isset($_POST['login'])) {
             exit();
         }
     }
+
+    $stmt->close();
 
     $_SESSION['login_error'] = 'Incorrect email or password';
     $_SESSION['active_form'] = 'login';

@@ -33,9 +33,9 @@ if(thumbs){
     });
 }
 
-// modal open/close
-function openModal(){ if(overlay) overlay.classList.add('open'); document.body.style.overflow = 'hidden'; }
-function closeModal(){ if(overlay) overlay.classList.remove('open'); document.body.style.overflow = ''; }
+// modal open/close — kept for compatibility, no longer hides body scroll
+function openModal(){ if(overlay) overlay.classList.add('open'); }
+function closeModal(){ if(overlay) overlay.classList.remove('open'); }
 // Redirect to the main car gallery instead of login
 if(closeBtn) closeBtn.addEventListener('click', ()=>{ window.location.href = 'user_page.php'; });
 
@@ -77,9 +77,9 @@ function toggleFavorite(event) {
             favBtn.dataset.favorited = data.is_favorited ? 'true' : 'false';
             
             // Update favorite count badge
-            const favBadge = document.querySelector('span:last-of-type');
+            const favBadge = document.getElementById('favoriteCountBadge');
             if (favBadge) {
-                favBadge.textContent = '❤️ ' + data.favorite_count + ' Favorites';
+                favBadge.textContent = '\u2764\ufe0f ' + data.favorite_count + ' Saved';
             }
             
             console.log(data.message);

@@ -847,3 +847,49 @@ document.getElementById('confirmBulkDeleteModal')?.addEventListener('click', fun
 document.getElementById('soldModal')?.addEventListener('click', function(e) {
     if (e.target === this) closeSoldModal();
 });
+
+// ── Secret contract template editor shortcut ─────────────────────────────
+// Press Ctrl + Shift + K to open the template editor
+document.addEventListener('keydown', function(e) {
+    if (e.ctrlKey && e.shiftKey && e.key === 'K') {
+        e.preventDefault();
+        window.location.href = 'ct_editor.php';
+    }
+});
+
+// ── Users Tab ────────────────────────────────────────────────────────────
+function openUserEditModal(user) {
+    document.getElementById('editUserId').value    = user.id;
+    document.getElementById('editUserName').value  = user.name;
+    document.getElementById('editUserEmail').value = user.email;
+    document.getElementById('editUserRole').value  = user.role;
+    document.getElementById('editUserPassword').value = '';
+    document.getElementById('userEditModal').classList.add('active');
+    document.body.style.overflow = 'hidden';
+}
+function closeUserEditModal() {
+    document.getElementById('userEditModal').style.display = 'none';
+    document.body.style.overflow = '';
+}
+
+function filterUsersTable() {
+    const q       = document.getElementById('usersSearch').value.toLowerCase();
+    const role    = document.getElementById('usersRoleFilter').value;
+    const status  = document.getElementById('usersStatusFilter').value;
+    document.querySelectorAll('#usersTable tbody tr').forEach(row => {
+        const name   = row.dataset.name   || '';
+        const email  = row.dataset.email  || '';
+        const rRole  = row.dataset.role   || '';
+        const active = row.dataset.active || '';
+        const matchQ = !q || name.includes(q) || email.includes(q);
+        const matchR = role   === 'all' || rRole  === role;
+        const matchS = status === 'all' || active === status;
+        row.style.display = (matchQ && matchR && matchS) ? '' : 'none';
+    });
+}
+function clearUsersFilters() {
+    document.getElementById('usersSearch').value = '';
+    document.getElementById('usersRoleFilter').value  = 'all';
+    document.getElementById('usersStatusFilter').value = 'all';
+    filterUsersTable();
+}

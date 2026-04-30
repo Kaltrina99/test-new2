@@ -1,5 +1,5 @@
 -- Final SQL Script for BML Cars Marketplace
--- Date: 2026-04-29
+-- Date: 2026-04-30
 -- Compatible with MySQL 8+
 
 CREATE DATABASE IF NOT EXISTS users_db
@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(190) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     role ENUM('user', 'admin') NOT NULL DEFAULT 'user',
+    is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 = active, 0 = deactivated by admin',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -139,6 +140,28 @@ CREATE TABLE IF NOT EXISTS admin_notifications (
         ON DELETE CASCADE
         ON UPDATE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS contract_settings (
+    setting_key   VARCHAR(80) NOT NULL PRIMARY KEY COMMENT 'Unique key identifier for the setting',
+    setting_value TEXT        NOT NULL              COMMENT 'Setting value (plain text or newline-delimited list)'
+) ENGINE=InnoDB COMMENT='Editable contract template fields for sale agreements';
+
+-- Default contract template values (inserted only if table is empty)
+INSERT INTO contract_settings (setting_key, setting_value)
+SELECT k, v FROM (
+    SELECT 'seller_name'       AS k, 'BML Cars - Automotive Dealership'                                    AS v UNION ALL
+    SELECT 'seller_address',        '[Dealership Address]'                                                      UNION ALL
+    SELECT 'seller_phone',          '[Contact Number]'                                                          UNION ALL
+    SELECT 'seller_email',          '[Contact Email]'                                                           UNION ALL
+    SELECT 'payment_terms',         'Full payment upon delivery of the vehicle. Payment methods accepted: Bank Transfer, Cash, or Certified Check.' UNION ALL
+    SELECT 'section_condition',     'The vehicle is sold in "AS IS" condition with all faults and defects. The buyer acknowledges that they have inspected the vehicle and accepts its current condition. The seller makes no warranties, express or implied, regarding the vehicle''s condition, performance, or fitness for any particular purpose.' UNION ALL
+    SELECT 'section_transfer',      'Upon full payment, the seller shall transfer ownership of the vehicle to the buyer. The buyer is responsible for all registration, licensing, and insurance costs associated with the vehicle after the sale.' UNION ALL
+    SELECT 'section_delivery',      'Full payment of the purchase price\nCompletion of all necessary paperwork\nVerification of buyer''s identification' UNION ALL
+    SELECT 'section_governing',     'This agreement shall be governed by and construed in accordance with the laws of the jurisdiction where the sale takes place.' UNION ALL
+    SELECT 'section_important',     'This is a legally binding document. By signing below, both parties acknowledge that they have read, understood, and agreed to all terms and conditions outlined in this agreement.' UNION ALL
+    SELECT 'footer_note',           'This contract is generated electronically and is legally binding. Keep a copy for your records.'
+) AS defaults
+WHERE (SELECT COUNT(*) FROM contract_settings) = 0;
 
 SET FOREIGN_KEY_CHECKS = 1;
 

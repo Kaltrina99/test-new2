@@ -1,6 +1,15 @@
 <?php
 session_start();
 
+if (isset($_SESSION['email'], $_SESSION['role'])) {
+    if ($_SESSION['role'] === 'admin') {
+        header('Location: admin_page.php');
+    } else {
+        header('Location: user_page.php');
+    }
+    exit();
+}
+
 $errors = [
     'login' => $_SESSION['login_error'] ?? '',
     'register' => $_SESSION['register_error'] ?? ''
@@ -25,7 +34,7 @@ function isActiveForm($formName, $activeForm) {
 <head>
 <meta charset="UTF-8">
 <title>BML Cars Login</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="css/style.css">
 </head>
 
 <body class="auth-body">
@@ -86,7 +95,7 @@ function isActiveForm($formName, $activeForm) {
 
 
 
-<script src="script.js"></script>
+<script src="js/script.js"></script>
 
 </body>
 </html>
