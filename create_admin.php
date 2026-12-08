@@ -1,25 +1,38 @@
 <?php
-// ONE-TIME ADMIN SETUP SCRIPT
-// Visit this page once in your browser, then DELETE the file.
-// URL: http://localhost/bmlcars/create_admin.php
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit('Not found.');
+}
 
 require_once 'config.php';
 
-$email    = 'admin@bmlcars.local';
-$password = 'Admin@123';
-$name     = 'Administrator';
-$hash     = password_hash($password, PASSWORD_DEFAULT);
+$email = trim(getenv('BML_ADMIN_EMAIL') ?: '');
+$password = getenv('BML_ADMIN_PASSWORD');
+$name = trim(getenv('BML_ADMIN_NAME') ?: 'Administrator');
+$name_length = preg_match_all('/./us', $name);
 
-// Delete any existing admin with this email, then re-insert with a fresh hash
-$conn->query("DELETE FROM users WHERE email = '$email'");
-$conn->query("INSERT INTO users (name, email, password, role) VALUES ('$name', '$email', '$hash', 'admin')");
-
-if ($conn->affected_rows === 1) {
-    echo '<h2 style="font-family:sans-serif;color:green;">✅ Admin account created!</h2>';
-    echo '<p style="font-family:sans-serif;">Email: <strong>' . $email . '</strong><br>Password: <strong>' . $password . '</strong></p>';
-    echo '<p style="font-family:sans-serif;color:red;"><strong>Delete this file (create_admin.php) immediately after logging in.</strong></p>';
-    echo '<a href="index.php" style="font-family:sans-serif;">→ Go to Login</a>';
-} else {
-    echo '<h2 style="font-family:sans-serif;color:red;">❌ Failed: ' . $conn->error . '</h2>';
+if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $password === false || strlen($password) < 12 || $name === '' || $name_length === false || $name_length > 120 || strlen($email) > 190) {
+    fwrite(STDERR, "Set valid BML_ADMIN_EMAIL and BML_ADMIN_PASSWORD (at least 12 characters), and an optional BML_ADMIN_NAME.\n");
+    exit(1);
 }
-?>
+
+$check = $conn->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+$check->bind_param('s', $email);
+$check->execute();
+$check->store_result();
+
+if ($check->num_rows > 0) {
+    fwrite(STDERR, "An account with that email already exists; no changes were made.\n");
+    $check->close();
+    exit(1);
+}
+
+$check->close();
+$hash = password_hash($password, PASSWORD_DEFAULT);
+$role = 'admin';
+$insert = $conn->prepare('INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)');
+$insert->bind_param('ssss', $name, $email, $hash, $role);
+$insert->execute();
+$insert->close();
+
+fwrite(STDOUT, "Administrator account created successfully.\n");
