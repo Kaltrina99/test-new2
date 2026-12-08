@@ -3,14 +3,20 @@
 session_start();
 require_once 'config.php';
 
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    header('Location: index.php');
+    exit();
+}
+
 if (isset($_POST['register'])) {
 
     $name = trim($_POST['name'] ?? '');
     $email = trim($_POST['email'] ?? '');
     $plain_password = $_POST['password'] ?? '';
+    $name_length = preg_match_all('/./us', $name);
 
-    if ($name === '' || $email === '' || $plain_password === '') {
-        $_SESSION['register_error'] = 'All registration fields are required.';
+    if ($name === '' || $email === '' || $plain_password === '' || $name_length === false || $name_length > 120 || strlen($email) > 190) {
+        $_SESSION['register_error'] = 'Please complete all fields and check that your name and email are within the allowed lengths.';
         $_SESSION['active_form'] = 'register';
         header("Location: index.php");
         exit();
@@ -25,7 +31,6 @@ if (isset($_POST['register'])) {
 
     $password = password_hash($plain_password, PASSWORD_DEFAULT);
 
-    // gjithmonë user (security fix)
     $role = "user";
 
     $checkEmail = $conn->prepare("SELECT email FROM users WHERE email = ? LIMIT 1");
@@ -66,7 +71,7 @@ if(isset($_POST['login'])) {
         exit();
     }
 
-    $stmt = $conn->prepare("SELECT id, name, email, password, role FROM users WHERE email = ? LIMIT 1");
+    $stmt = $conn->prepare("SELECT id, name, email, password, role, is_active FROM users WHERE email = ? LIMIT 1");
     $stmt->bind_param("s", $email);
     $stmt->execute();
     $result = $stmt->get_result();
@@ -75,7 +80,8 @@ if(isset($_POST['login'])) {
 
         $user = $result->fetch_assoc();
 
-        if (password_verify($password, $user['password'])) {
+        if (password_verify($password, $user['password']) && (int)$user['is_active'] === 1) {
+            session_regenerate_id(true);
 
             $_SESSION['name'] = $user['name'];
             $_SESSION['email'] = $user['email'];
@@ -101,3 +107,6 @@ if(isset($_POST['login'])) {
     header("Location: index.php");
     exit();
 }
+
+header('Location: index.php');
+exit();

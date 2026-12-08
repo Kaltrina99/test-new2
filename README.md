@@ -19,10 +19,9 @@ A full-featured car dealership platform built with PHP 8.2, MySQL, and vanilla J
 ## Project Structure
 
 ```
-bmlcars/
+bml-cars/
 ├── index.php                  # Public landing / login gate
-├── login.php                  # Login handler
-├── login_register.php         # Register handler
+├── login_register.php         # Login and registration handler
 ├── logout.php                 # Session destroy
 ├── user_page.php              # User car browse & favorites
 ├── car_details.php            # Single car detail view
@@ -37,7 +36,8 @@ bmlcars/
 ├── get_discount_trends.php    # JSON — discount trends
 ├── get_top_discounted.php     # JSON — top discounted cars
 ├── auth.php                   # isAdmin() helper
-├── config.php                 # DB credentials
+├── config.php                 # Environment-based DB configuration
+├── create_admin.php           # CLI-only first-admin setup
 ├── test_connection.php        # Connection diagnostics
 │
 ├── js/
@@ -72,7 +72,7 @@ bmlcars/
 │
 ├── assets/                    # Static assets (logo, icons)
 ├── uploads/                   # Car images (writable)
-├── final_schema.sql           # Full DB schema with seed data
+├── final_schema.sql           # Full database schema and contract defaults
 └── alter_cars_table.sql       # Legacy migration reference
 ```
 
@@ -189,31 +189,29 @@ Key-value store for editable contract template fields:
 
 ### Steps
 
-1. **Copy files** to `C:\xampp\htdocs\bmlcars\` (or your web root)
+1. **Copy files** to `C:\xampp\htdocs\bml-cars\` (or your web root)
 
 2. **Import the schema**
    ```sql
    SOURCE final_schema.sql;
    ```
-   This creates the database, all tables, and seeds default contract settings + a starter admin account.
+   This creates the database, tables, and default contract settings. It does not create an administrator account.
 
-3. **Configure DB credentials** in `config.php`
-   ```php
-   $host = "localhost";
-   $user = "root";
-   $password = "";
-   $db = "users_db";
+3. **Configure the database** using environment variables. `config.php` keeps local defaults for development; set these variables in the web server environment for deployment:
+   - `BML_DB_HOST`
+   - `BML_DB_USER`
+   - `BML_DB_PASSWORD`
+   - `BML_DB_NAME`
+
+   Do not commit production credentials to the repository.
+
+4. **Create the first administrator** from a terminal, not through the web server. Set `BML_ADMIN_EMAIL`, `BML_ADMIN_PASSWORD`, and optionally `BML_ADMIN_NAME` in the environment, using a unique password of at least 12 characters, then run:
+   ```powershell
+   php .\create_admin.php
    ```
+   The command refuses to overwrite an existing account and never displays the password.
 
-4. **Make uploads writable**
-   ```bash
-   chmod 755 uploads/
-   ```
-
-5. **First login**
-   - Email: `admin@bmlcars.local`
-   - Password: `Admin@123`
-   - **Change the password immediately** in Users tab → Edit
+5. **Make `uploads/` writable** by the web server user.
 
 ---
 
